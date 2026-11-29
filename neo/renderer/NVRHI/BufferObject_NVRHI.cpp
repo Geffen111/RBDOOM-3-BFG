@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2013 Robert Beckebans
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -196,6 +197,7 @@ bool idVertexBuffer::AllocBufferObject( const void* data, int allocSize, bufferU
 	nvrhi::BufferDesc vertexBufferDesc;
 	vertexBufferDesc.byteSize = numBytes;
 	vertexBufferDesc.isVertexBuffer = true;
+	vertexBufferDesc.canHaveRawViews = true;			// read by the ray traced shadow skinning pass
 	vertexBufferDesc.initialState = nvrhi::ResourceStates::CopyDest;
 
 	if( usage == BU_DYNAMIC )
@@ -465,6 +467,7 @@ bool idIndexBuffer::AllocBufferObject( const void* data, int allocSize, bufferUs
 	indexBufferDesc.canHaveRawViews = true;
 	indexBufferDesc.canHaveTypedViews = true;
 	indexBufferDesc.format = nvrhi::Format::R16_UINT;
+	indexBufferDesc.isAccelStructBuildInput = true;		// ray traced shadow BLAS builds read skinned meshes' indices in place
 
 	if( _usage == BU_STATIC )
 	{

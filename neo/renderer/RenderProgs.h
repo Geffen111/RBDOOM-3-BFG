@@ -568,6 +568,8 @@ enum
 	BUILTIN_EXPOSURE_CS,
 	// SP End
 
+	BUILTIN_RT_SKINNING_CS,		// ray traced shadows: skins meshes for BLAS builds
+
 	MAX_BUILTINS
 };
 

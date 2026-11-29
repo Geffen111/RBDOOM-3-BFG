@@ -584,6 +584,8 @@ void R_AddSingleModel( viewEntity_t* vEntity )
 	// R_EntityDefDynamicModel returns a per-frame instantiation that also reports DM_STATIC but is
 	// freed when it is regenerated, so the back end must never keep a pointer to it.
 	vEntity->rtShadowModel = NULL;
+	vEntity->rtSkinnedCaster = renderEntity->joints != NULL && !renderEntity->noShadow && !renderEntity->noSelfShadow && !renderEntity->weaponDepthHack &&
+							   renderEntity->modelDepthHack == 0.0f && renderEntity->suppressShadowInViewID == 0 && renderEntity->suppressShadowInLightID == 0;
 	if( model == renderEntity->hModel && model->IsDynamicModel() == DM_STATIC && !renderEntity->noShadow && !renderEntity->noSelfShadow && !renderEntity->weaponDepthHack &&
 			renderEntity->modelDepthHack == 0.0f && renderEntity->customSkin == NULL && renderEntity->customShader == NULL &&
 			renderEntity->suppressShadowInViewID == 0 && renderEntity->suppressShadowInLightID == 0 && renderEntity->joints == NULL )

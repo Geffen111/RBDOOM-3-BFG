@@ -407,6 +407,7 @@ private:
 	bool							dlssWasActive;
 	RayTracingScene*				rtScene;				// ray traced shadow BVHs, outlives ClearCaches
 	bool							rtShadowsActive;		// this view's interactions trace against rtScene
+	idVec4							rtAtlasOffset1;			// current light's rpShadowAtlasOffsets[1], kept to add the entity id
 	bool							viewUpscaledToWindow;	// this view's scene colour now fills _taaResolved at the window size
 
 	BindingCache					bindingCache;

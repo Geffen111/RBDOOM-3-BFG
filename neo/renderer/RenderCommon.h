@@ -420,6 +420,7 @@ struct viewEntity_t
 
 	// static model this entity puts into the ray traced shadow scene, NULL if it casts into the shadow maps only
 	const idRenderModel*	rtShadowModel;
+	bool					rtSkinnedCaster;	// its GPU skinned surfaces go into the ray traced scene, skinned each frame
 
 	bool					weaponDepthHack;
 	float					modelDepthHack;
@@ -1323,6 +1324,8 @@ extern idCVar r_useDLSS;
 extern idCVar r_rtShadows;
 extern idCVar r_rtShadowsLightRadius;
 extern idCVar r_rtShadowsSkipRays;
+extern idCVar r_rtShadowsSkinned;
+extern idCVar r_rtShadowsNoSelfShadow;
 extern idCVar r_dlssMode;
 extern idCVar r_dlssMipBias;
 extern idCVar r_dlssMipBiasOffset;

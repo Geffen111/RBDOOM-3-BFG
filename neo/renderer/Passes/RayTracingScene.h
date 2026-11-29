@@ -33,6 +33,7 @@ class idRenderModel;
 class idMaterial;
 struct viewDef_t;
 struct drawSurf_t;
+struct viewEntity_t;
 
 /*
 ================================================================================================
@@ -46,15 +47,19 @@ that cast ordinary opaque shadows, built the first time a view needs the model a
 the level changes. Every view rebuilds the top level structure (TLAS) from its shadow casting
 entities, so doors, lifts and other rigid movers follow their entity's transform.
 
-Skinned meshes, alpha tested (perforated) and noselfshadow surfaces, and entities with skins
-or per-view shadow suppression are left out; they keep casting into the shadow map atlas, and
-the interaction shader multiplies both shadows together.
+GPU skinned meshes that cast shadows into this view's lights are skinned by a compute pass
+(rt_skinning.cs.hlsl, the vertex shaders' maths) into a scratch buffer, and get a BLAS rebuilt
+each view from it.
+
+Alpha tested (perforated) and noselfshadow surfaces, CPU deformed models, and entities with
+skins on static models or per-view shadow suppression are left out; they keep casting into the
+shadow map atlas, and the interaction shader multiplies both shadows together.
 
 ================================================================================================
 */
 
 // a surface whose shadow comes from the ray traced scene rather than the shadow map
-bool R_MaterialInRayTracingScene( const idMaterial* material );
+bool R_MaterialInRayTracingScene( const idMaterial* material, bool skinned );
 bool R_SurfaceInRayTracingScene( const drawSurf_t* surf );
 
 class RayTracingScene
@@ -85,9 +90,16 @@ public:
 		return tlas;
 	}
 
+	// id of an entity of the last updated view, as stored in its instances' InstanceID; 0 if unknown
+	uint32_t				GetEntityId( const viewEntity_t* space ) const;
+
 	int						GetNumInstances() const
 	{
 		return numInstances;
+	}
+	int						GetNumSkinned() const
+	{
+		return numSkinned;
 	}
 	int						GetNumBLAS() const
 	{
@@ -113,6 +125,36 @@ private:
 
 	const ModelBLAS*		GetBLAS( nvrhi::ICommandList* commandList, const idRenderModel* model );
 	void					BuildBLAS( nvrhi::ICommandList* commandList, const idRenderModel* model, ModelBLAS& entry );
+
+	// skinned meshes: skins this view's skinned shadow casters and adds their instances
+	void					AddSkinnedInstances( nvrhi::ICommandList* commandList, const viewDef_t* viewDef );
+	bool					InitSkinning();
+
+	struct SkinnedBLAS
+	{
+		nvrhi::rt::AccelStructHandle	blas;
+		int								numVerts = 0;
+		int								numIndexes = 0;
+	};
+	// keyed by the mesh's vertex cache handle; one BLAS per entity drawing that mesh this view
+	std::unordered_map<uint64_t, std::vector<SkinnedBLAS>>	skinnedPool;
+	std::unordered_map<uint64_t, int>						skinnedPoolUsed;
+	std::unordered_map<const viewEntity_t*, uint32_t>		entityIds;
+
+	nvrhi::ShaderHandle						skinningShader;
+	nvrhi::BindingLayoutHandle				skinningLayout;
+	nvrhi::ComputePipelineHandle			skinningPipeline;
+	nvrhi::BufferHandle						skinnedPositions;		// float3 per skinned vertex, rewritten each view
+	size_t									skinnedPositionsSize = 0;
+	std::unordered_map<uint64_t, nvrhi::BindingSetHandle>	skinningSets;	// by vertex buffer and joint buffer
+	bool									skinningFailed = false;
+	int										numSkinned = 0;
+
+public:
+	// last view: skinned shadow surfaces seen, and why some stayed in the shadow maps
+	int										skinnedSeen = 0;
+	int										skinnedRejectedEntity = 0;
+	int										skinnedRejectedMaterial = 0;
 
 	nvrhi::IDevice*			device = nullptr;
 	bool					supported = false;

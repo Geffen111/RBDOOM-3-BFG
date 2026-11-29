@@ -82,7 +82,7 @@ float InterleavedGradientNoise( float2 pixel, float frame )
 }
 
 // 1 = lit, 0 = a ray traced caster lies between the surface and the light
-float RayTracedShadow( float3 worldPosition, float3 lightPosition, float lightRadius, float2 pixel, float frame )
+float RayTracedShadow( float3 worldPosition, float3 lightPosition, float lightRadius, float2 pixel, float frame, uint receiverEntity )
 {
 	if( lightRadius < 0.0 )
 	{
@@ -114,9 +114,16 @@ float RayTracedShadow( float3 worldPosition, float3 lightPosition, float lightRa
 	ray.TMin = 1.0;				// game units, keeps the ray off the surface it starts on
 	ray.TMax = distance - 1.0;	// and off the light's own fixture
 
-	RayQuery < RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_FORCE_OPAQUE > query;
+	RayQuery < RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES > query;
 	query.TraceRayInline( t_RayTracedScene, RAY_FLAG_NONE, 0xFF, ray );
-	query.Proceed();
+	while( query.Proceed() )
+	{
+		// only noselfshadow casters are non-opaque: they shadow everything except their own entity
+		if( query.CandidateInstanceID() != receiverEntity )
+		{
+			query.CommitNonOpaqueTriangleHit();
+		}
+	}
 
 	return ( query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ) ? 0.0 : 1.0;
 }
@@ -525,7 +532,8 @@ void main( PS_IN fragment, out PS_OUT result )
 #if defined( USE_RAYTRACED_SHADOWS )
 	// texcoord8 is the world space vector from the surface to the light
 	float3 worldPosition = pc.rpGlobalLightOrigin.xyz - fragment.texcoord8.xyz;
-	shadow *= RayTracedShadow( worldPosition, pc.rpGlobalLightOrigin.xyz, pc.rpShadowAtlasOffsets[0].z, fragment.position.xy, pc.rpShadowAtlasOffsets[0].w );
+	shadow *= RayTracedShadow( worldPosition, pc.rpGlobalLightOrigin.xyz, pc.rpShadowAtlasOffsets[0].z, fragment.position.xy, pc.rpShadowAtlasOffsets[0].w,
+							   uint( pc.rpShadowAtlasOffsets[1].z ) );
 #endif
 
 	// allow shadows to fade out

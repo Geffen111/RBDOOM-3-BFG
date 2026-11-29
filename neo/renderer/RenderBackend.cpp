@@ -1914,6 +1914,7 @@ void idRenderBackend::RenderInteractions( const drawSurf_t* surfList, const view
 			// (a negative radius tells the shader to skip the ray, for r_rtShadowsSkipRays)
 			shadowOffsets[ 0 ].z = rtShadowsActive ? ( r_rtShadowsSkipRays.GetBool() ? -1.0f : r_rtShadowsLightRadius.GetFloat() ) : 0.0f;
 			shadowOffsets[ 0 ].w = float( viewDef->taaFrameCount & 1023 );
+			rtAtlasOffset1 = shadowOffsets[ 1 ];	// .z gets the lit entity's id per surface, see RenderInteractions
 
 			SetVertexParms( RENDERPARM_SHADOW_ATLAS_OFFSET_0, &shadowOffsets[0][0], 6 );
 		}
@@ -2030,6 +2031,17 @@ void idRenderBackend::RenderInteractions( const drawSurf_t* surfList, const view
 			const float* surfaceRegs = surf->shaderRegisters;
 
 			inter.surf = surf;
+
+			// ray traced shadows: which entity is being lit, so its own noselfshadow surfaces do not shadow it
+			if( rtShadowsActive )
+			{
+				const float receiverId = float( rtScene->GetEntityId( surf->space ) );
+				if( receiverId != rtAtlasOffset1.z )
+				{
+					rtAtlasOffset1.z = receiverId;
+					SetVertexParm( RENDERPARM_SHADOW_ATLAS_OFFSET_1, rtAtlasOffset1.ToFloatPtr() );
+				}
+			}
 
 			// change the MVP matrix, view/light origin and light projection vectors if needed
 			if( surf->space != currentSpace )
@@ -6220,6 +6232,9 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 		renderLog.OpenBlock( "Build_RTShadowScene", colorYellow );
 		rtShadowsActive = rtScene->Update( commandList, _viewDef );
 		renderLog.CloseBlock();
+
+		// the skinning dispatches replaced the command list's graphics state: make the next draw set it again
+		currentPipeline = nullptr;
 	}
 
 	//-------------------------------------------------

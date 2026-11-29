@@ -13,7 +13,7 @@ The upstream readme follows unchanged after this section.
 | Per-object motion vectors | Done. Tested on DX12 and Vulkan. |
 | DLAA through NVIDIA NGX | Working on DX12, in builds made with your own DLSS SDK. Vulkan not yet. |
 | DLSS super resolution | Working on DX12 (Quality, Balanced, Performance, Ultra Performance). Vulkan not yet. |
-| Ray-traced shadows | First version working on DX12: static and rigid moving geometry. Skinned and alpha-tested casters still use shadow maps. |
+| Ray-traced shadows | Working on DX12 for the world, movers and skinned characters. Alpha-tested static surfaces (grates) still use shadow maps. |
 | Ray-traced reflections | Planned |
 
 ## Per-object motion vectors (2026-11-29)
@@ -117,11 +117,14 @@ Not done yet: Vulkan, and testing the effects that copy the screen after the 3D 
 
 `r_rtShadows 1` traces a shadow ray per pixel and light, with inline ray queries (DXR 1.1) through NVRHI. It needs DX12, a GPU with DXR 1.1 support and `r_useShadowAtlas 1` (the default). It works without DLSS and needs no NVIDIA SDK.
 
-It is a hybrid. Static and rigid moving geometry (the world, doors, lifts, props) goes into the ray tracing acceleration structures and is left out of the shadow maps. Skinned characters, alpha-tested surfaces such as grates, `noselfshadow` surfaces and entities with skins still cast into the shadow map atlas. The interaction shader multiplies the two shadows. So monsters and grates keep their shadows, and the geometry that makes up most shadows is ray traced.
+It is a hybrid. Static and rigid moving geometry (the world, doors, lifts, props) and GPU-skinned characters go into the ray tracing acceleration structures and are left out of the shadow maps. Alpha-tested static surfaces such as grates, static `noselfshadow` surfaces, CPU-deformed models and entities with per-view shadow suppression still cast into the shadow map atlas, and the interaction shader multiplies the two shadows.
+
+Skinned characters are skinned a second time each frame by a compute shader (`rt_skinning.cs.hlsl`, the same maths as the vertex shaders), and each character gets one acceleration structure that is refitted every frame. Doom 3's character materials are alpha-tested and `noselfshadow`. The alpha test only trims edges, so characters are traced as opaque. `noselfshadow` is honoured per entity: those instances are non-opaque, and the shadow ray ignores them when it lights their own entity.
 
 | Cvar or command | Default | Purpose |
 |---|---|---|
 | `r_rtShadows` | `0` | Turn ray-traced shadows on |
+| `r_rtShadowsSkinned` | `1` | Also ray trace skinned characters; 0 leaves them in the shadow maps |
 | `r_rtShadowsLightRadius` | `0` | Light size in game units. 0 gives hard shadows; larger values soften them with one noisy ray per pixel, which TAA or DLSS smooths |
 | `r_rtShadowsSkipRays` | `0` | Debugging: keep the ray-traced casters out of the shadow maps but do not trace, to show what the rays contribute |
 | `rtStatus` | | Prints availability and the size of the last view's scene |
@@ -130,7 +133,9 @@ How it works: each static model gets one bottom-level acceleration structure, bu
 
 Tested on the RTX 5090 on alphalabs1. With rays skipped, light leaks under wall panels, along the floor and onto the ceiling. With rays on, the image matches the shadow-mapped one closely (mean difference 0.8 on a 0-255 scale). Cost at 3840x2160, measured with `com_speeds`: TAA 2.09 ms with shadow maps, 2.13 ms with ray tracing; DLSS Quality 2.29 ms either way. The shadow map atlas no longer draws the static geometry, which offsets most of the ray cost.
 
-Not done yet: skinned characters and alpha-tested surfaces in the acceleration structures, which would remove the shadow maps entirely, a denoiser for soft shadows, and Vulkan.
+With a zombie in view and game time frozen (4K, TAA, two runs of 230 frames each): shadow maps 2.01 ms, ray tracing without characters 2.09 ms, with characters 2.14 ms. A first version that built one acceleration structure per surface from scratch every frame cost 2.52 ms; one refitted structure per character removed nearly all of that.
+
+Not done yet: alpha-tested static surfaces (grates) in the acceleration structures, which would remove the shadow maps entirely, a denoiser for soft shadows, and Vulkan.
 
 This work also fixed an engine bug: the binding set cache compared each request with the descriptor NVRHI stored. NVRHI stores the unwrapped acceleration structure pointer, so a set holding one never matched, and a new descriptor set was created on every draw until D3D12 reported "Failed to grow a descriptor heap!". The cache now keeps the descriptor it was asked for.
 
