@@ -6,6 +6,7 @@ Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2013-2023 Robert Beckebans
 Copyright (C) 2016-2017 Dustin Land
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -203,6 +204,17 @@ enum renderParm_t
 	RENDERPARM_USER7,
 	// RB end
 
+	// per-object velocity: current and previous-frame unjittered MVPs
+	RENDERPARM_UNJITTERED_MVPMATRIX_X,
+	RENDERPARM_UNJITTERED_MVPMATRIX_Y,
+	RENDERPARM_UNJITTERED_MVPMATRIX_Z,
+	RENDERPARM_UNJITTERED_MVPMATRIX_W,
+
+	RENDERPARM_PREV_MVPMATRIX_X,
+	RENDERPARM_PREV_MVPMATRIX_Y,
+	RENDERPARM_PREV_MVPMATRIX_Z,
+	RENDERPARM_PREV_MVPMATRIX_W,
+
 	RENDERPARM_TOTAL,
 };
 
@@ -225,6 +237,7 @@ enum renderParmSubSet_t
 	renderParmSet12,
 	renderParmSet13,
 	renderParmSet14,
+	renderParmSet15,
 	renderParmNullSet
 };
 
@@ -306,6 +319,13 @@ const idList<bindingLayoutType_t, TAG_RENDER> rpNominalSet13LayoutTypes = { BIND
 const idList<renderParm_t, TAG_RENDER> rpMaximalSet14 = { RENDERPARM_WINDOWCOORD, RENDERPARM_LOCALLIGHTORIGIN, RENDERPARM_LOCALVIEWORIGIN, RENDERPARM_COLOR, RENDERPARM_GLOBALEYEPOS, RENDERPARM_MVPMATRIX_X, RENDERPARM_MVPMATRIX_Y, RENDERPARM_MVPMATRIX_Z, RENDERPARM_MVPMATRIX_W, RENDERPARM_MODELMATRIX_X, RENDERPARM_MODELMATRIX_Y, RENDERPARM_MODELMATRIX_Z, RENDERPARM_MODELMATRIX_W, RENDERPARM_PROJMATRIX_Z, RENDERPARM_PROJMATRIX_W, RENDERPARM_MODELVIEWMATRIX_X, RENDERPARM_MODELVIEWMATRIX_Y, RENDERPARM_MODELVIEWMATRIX_Z, RENDERPARM_WOBBLESKY_X, RENDERPARM_WOBBLESKY_Y, RENDERPARM_WOBBLESKY_Z, RENDERPARM_GLOBALLIGHTORIGIN, RENDERPARM_JITTERTEXSCALE, RENDERPARM_PSX_DISTORTIONS, RENDERPARM_SHADOW_MATRIX_0_X, RENDERPARM_SHADOW_MATRIX_0_Y, RENDERPARM_SHADOW_MATRIX_0_Z, RENDERPARM_SHADOW_MATRIX_0_W, RENDERPARM_SHADOW_MATRIX_1_X, RENDERPARM_SHADOW_MATRIX_1_Y, RENDERPARM_SHADOW_MATRIX_1_Z, RENDERPARM_SHADOW_MATRIX_1_W };
 
 const idList<bindingLayoutType_t, TAG_RENDER> rpMaximalSet14LayoutTypes = { BINDING_LAYOUT_OCTAHEDRON_CUBE, BINDING_LAYOUT_OCTAHEDRON_CUBE_SKINNED };
+// Per-object velocity pass: 15 idVec4 entries (240 bytes) to fit the D3D12 root constant limit.
+//   - MVPMATRIX is the jittered + depth-hacked matrix, used only for SV_Position so that the pass is
+//     depth-EQUAL invariant with builtin/depth (which also needs PROJMATRIX_W + PSX_DISTORTIONS).
+//   - UNJITTERED_MVPMATRIX / PREV_MVPMATRIX produce the jitter-free velocity, WINDOWCOORD converts it to pixels.
+//   - Order must match renderParmSet15.inc.hlsl.
+const idList<renderParm_t, TAG_RENDER> rpNominalSet15 = { RENDERPARM_MVPMATRIX_X, RENDERPARM_MVPMATRIX_Y, RENDERPARM_MVPMATRIX_Z, RENDERPARM_MVPMATRIX_W, RENDERPARM_UNJITTERED_MVPMATRIX_X, RENDERPARM_UNJITTERED_MVPMATRIX_Y, RENDERPARM_UNJITTERED_MVPMATRIX_Z, RENDERPARM_UNJITTERED_MVPMATRIX_W, RENDERPARM_PREV_MVPMATRIX_X, RENDERPARM_PREV_MVPMATRIX_Y, RENDERPARM_PREV_MVPMATRIX_Z, RENDERPARM_PREV_MVPMATRIX_W, RENDERPARM_WINDOWCOORD, RENDERPARM_PROJMATRIX_W, RENDERPARM_PSX_DISTORTIONS };
+const idList<bindingLayoutType_t, TAG_RENDER> rpNominalSet15LayoutTypes = { BINDING_LAYOUT_VELOCITY, BINDING_LAYOUT_VELOCITY_SKINNED };
 
 enum rpStage_t
 {
@@ -495,6 +515,9 @@ enum
 	BUILTIN_SMAA_NEIGHBORHOOD_BLENDING,
 
 	BUILTIN_TAA_MOTION_VECTORS,
+	BUILTIN_VELOCITY,					// per-object motion vectors for moving rigid entities
+	BUILTIN_VELOCITY_SKINNED,			// per-object motion vectors for GPU skinned meshes
+	BUILTIN_DEBUG_MOTION_VECTORS,		// r_showMotionVectors visualisation
 	BUILTIN_TAA_RESOLVE,
 	BUILTIN_TAA_RESOLVE_MSAA_2X,
 	BUILTIN_TAA_RESOLVE_MSAA_4X,
@@ -1102,6 +1125,21 @@ public:
 		BindShader_Builtin( BUILTIN_TAA_MOTION_VECTORS );
 	}
 
+	void	BindShader_Velocity()
+	{
+		BindShader_Builtin( BUILTIN_VELOCITY );
+	}
+
+	void	BindShader_VelocitySkinned()
+	{
+		BindShader_Builtin( BUILTIN_VELOCITY_SKINNED );
+	}
+
+	void	BindShader_DebugMotionVectors()
+	{
+		BindShader_Builtin( BUILTIN_DEBUG_MOTION_VECTORS );
+	}
+
 	void	BindShader_DebugShadowMap()
 	{
 		BindShader_Builtin( BUILTIN_DEBUG_SHADOWMAP );
@@ -1267,7 +1305,7 @@ private:
 	idList<bindingLayoutType_t, TAG_RENDER>		renderParmLayoutTypes[RENDERPARM_TOTAL];
 	nvrhi::IDevice*								device;
 
-	nvrhi::BindingLayoutHandle uniformsLayout( bindingLayoutType_t layoutType, bool skinning );
+	nvrhi::BindingLayoutHandle uniformsLayout( bindingLayoutType_t layoutType, bool skinning, bool prevSkinning = false );
 
 	using VertexAttribDescList = idList< nvrhi::VertexAttributeDesc >;
 	idStaticList< VertexAttribDescList, NUM_VERTEX_LAYOUTS > vertexLayoutDescs;

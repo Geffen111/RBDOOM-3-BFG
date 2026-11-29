@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 2014-2022 Robert Beckebans
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -154,6 +155,20 @@ void Framebuffer::ResizeFramebuffers( bool reloadImages )
 	globalFramebuffers.taaMotionVectorsFBO = new Framebuffer( "_taaMotionVectors",
 			nvrhi::FramebufferDesc()
 			.addColorAttachment( globalImages->taaMotionVectorsImage->texture ) );
+
+	// the per-object velocity pass depth tests EQUAL against the scene depth, which is only possible
+	// while it has the same sample count as the (never multisampled) motion vector target
+	if( R_GetMSAASamples() == 1 )
+	{
+		globalFramebuffers.taaMotionVectorsDepthFBO = new Framebuffer( "_taaMotionVectorsDepth",
+				nvrhi::FramebufferDesc()
+				.addColorAttachment( globalImages->taaMotionVectorsImage->texture )
+				.setDepthAttachment( globalImages->currentDepthImage->texture ) );
+	}
+	else
+	{
+		globalFramebuffers.taaMotionVectorsDepthFBO = NULL;
+	}
 
 	globalFramebuffers.taaResolvedFBO = new Framebuffer( "_taaResolved",
 			nvrhi::FramebufferDesc()

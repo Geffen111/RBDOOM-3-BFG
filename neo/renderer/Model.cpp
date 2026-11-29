@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014-2016 Kot in Action Creative Artel
 Copyright (C) 2012-2024 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -77,6 +78,12 @@ idRenderModelStatic::idRenderModelStatic()
 	numInvertedJoints = 0;
 	jointsInverted = NULL;
 	jointsInvertedBuffer = 0;
+	jointsInvertedLast = NULL;
+	jointsInvertedPrev = NULL;
+	numMotionJoints = 0;
+	jointsMotionFrame = -1;
+	hasPrevJoints = false;
+	jointsInvertedPrevBuffer = 0;
 }
 
 /*
@@ -3254,6 +3261,23 @@ void idRenderModelStatic::PurgeModel()
 		Mem_Free( jointsInverted );
 		jointsInverted = NULL;
 	}
+
+	if( jointsInvertedLast != NULL )
+	{
+		Mem_Free( jointsInvertedLast );
+		jointsInvertedLast = NULL;
+	}
+
+	if( jointsInvertedPrev != NULL )
+	{
+		Mem_Free( jointsInvertedPrev );
+		jointsInvertedPrev = NULL;
+	}
+
+	numMotionJoints = 0;
+	jointsMotionFrame = -1;
+	hasPrevJoints = false;
+	jointsInvertedPrevBuffer = 0;
 
 	purged = true;
 }

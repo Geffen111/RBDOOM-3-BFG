@@ -1,3 +1,77 @@
+# RBDOOM-3-BFG: DLSS and ray tracing fork
+
+This is an independent fork of [RBDOOM-3-BFG](https://github.com/RobertBeckebans/RBDOOM-3-BFG) by Robert Beckebans and contributors, maintained by Geffen111. It works toward native NVIDIA DLSS (DLAA first, then super resolution) and ray-traced effects through NVRHI, without injection tools such as ReShade.
+
+It is not affiliated with or endorsed by id Software, ZeniMax Media, Bethesda, NVIDIA or the upstream RBDOOM-3-BFG project. Questions and bugs about this fork belong here, not upstream.
+
+The upstream readme follows unchanged after this section.
+
+## Status
+
+| Feature | Branch | State |
+|---|---|---|
+| Per-object motion vectors | `velocity-pass` | Done. Tested on DX12 and Vulkan. |
+| DLAA through NVIDIA NGX | — | Planned |
+| DLSS super resolution | — | Planned |
+| Ray-traced shadows or reflections | — | Planned |
+
+## Per-object motion vectors (2026-11-29)
+
+Upstream's `_taaMotionVectors` buffer is reconstructed from depth and the camera alone. Monsters, animated meshes and moving brush entities get no motion of their own, and the buffer is all zero while the camera is still. Temporal anti-aliasing and any temporal upscaler therefore smear moving objects.
+
+This fork adds a second pass after the camera pass. It redraws only the surfaces that moved since the previous frame and writes their real screen-space motion:
+
+- **Rigid movers** use the entity's model matrix from the previous frame.
+- **GPU-skinned meshes** use the previous frame's joint matrices, bound next to the current ones.
+- The pass reproduces the depth prepass's vertex maths exactly and draws with a depth-equal test. It therefore writes only where that surface is the visible one.
+
+Translucent, deforming, subview and 3D GUI surfaces keep the camera-only vectors. The pass needs TAA (`r_antiAliasing 1` or `2`) and is skipped under MSAA.
+
+New console variables:
+
+| Cvar | Default | Purpose |
+|---|---|---|
+| `r_taaObjectMotionVectors` | `1` | Enables the per-object motion vector pass |
+| `r_showMotionVectors` | `0` | Shows the motion vector buffer on screen: black is no motion, hue is direction, brightness is speed |
+| `r_showMotionVectorsScale` | `16` | Motion, in pixels, that shows at full brightness in `r_showMotionVectors` |
+
+Testing note: the `screenshot` command re-renders without advancing the game, so it always shows zero motion. Capture the game window instead.
+
+## Building
+
+Follow the upstream [Compiling on Windows](#compile_windows) steps below. This fork was built with:
+
+- Visual Studio 2022 Build Tools (MSVC 14.44, Windows SDK 10.0.26100)
+- CMake 4.4.4
+- Vulkan SDK 1.4.363.0
+- ISPC 1.32.0, unpacked to `tools/ispc/bin/ispc.exe`
+
+From an empty `build` folder:
+
+	> cmake -G "Visual Studio 17 2022" -A x64 -DFFMPEG=ON -DBINKDEC=OFF ../neo
+	> cmake --build . --config Release --parallel
+
+## NVIDIA DLSS is not included
+
+This repository contains no NVIDIA DLSS SDK headers, libraries or DLLs, and it never will. The NVIDIA RTX SDKs license forbids using the SDK in a way that makes it subject to an open source license, and this project is GPL-3.0.
+
+The planned DLSS support will be an optional build setting, off by default. Anyone who wants it downloads the SDK themselves from [github.com/NVIDIA/DLSS](https://github.com/NVIDIA/DLSS) and accepts NVIDIA's license. A clean clone builds without any NVIDIA SDK material.
+
+NVIDIA's license asks builds that include SDK source code to say so with this notice: "This software contains source code provided by NVIDIA Corporation." NVIDIA and DLSS are trademarks of NVIDIA Corporation.
+
+## Acknowledgements
+
+- **id Software:** the Doom 3 BFG Edition GPL source code, Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
+- **Robert Beckebans and the RBDOOM-3-BFG contributors:** the engine this fork builds on, including its NVRHI renderer, TAA and PBR work. Individual contributors are credited in the file headers and in the git history.
+- **NVIDIA:** NVRHI and the Donut-derived passes that upstream already uses, under the MIT license. See `LICENSE_EXCEPTIONS.md`.
+- **Third-party code:** every other component and its license is listed in `LICENSE_EXCEPTIONS.md`.
+
+## License
+
+Same as upstream: the GNU General Public License version 3 (`LICENSE.md`), plus id Software's additional terms, with the exceptions listed in `LICENSE_EXCEPTIONS.md`. As GPL-3.0 section 5(a) requires, every file this fork changes carries the line `Copyright (C) 2026 Geffen111` in its header, and this section and the git history record what changed and when.
+
+---
+
 ```
     ____   ____   ____                           _____  ____   ______ ______
    / __ \ / __ ) / __ \ ____   ____   ____ ___  |__  / / __ ) / ____// ____/

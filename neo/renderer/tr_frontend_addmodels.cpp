@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014-2024 Robert Beckebans
 Copyright (C) 2014-2016 Kot in Action Creative Artel
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -274,6 +275,82 @@ void R_SetupDrawSurfShader( drawSurf_t* drawSurf, const idMaterial* shader, cons
 
 /*
 ===================
+R_UseObjectMotionVectors
+
+True if the velocity pass will draw per-object motion vectors this frame.
+===================
+*/
+bool R_UseObjectMotionVectors()
+{
+	return r_taaObjectMotionVectors.GetBool() && r_taaMotionVectors.GetBool() && R_UseTemporalAA();
+}
+
+/*
+===================
+R_SetupPrevDrawSurfJoints
+
+Keeps the previous frame's skinning joints of a per-entity dynamic model for the velocity pass.
+Advances once per tr.frameCount (not per view), so subviews rendered in the same frame see the
+same history. Returns the vertex cache handle of the previous frame's joints, or 0 if there is
+no history from the immediately preceding frame.
+===================
+*/
+static vertCacheHandle_t R_SetupPrevDrawSurfJoints( idRenderModelStatic* model, nvrhi::ICommandList* commandList )
+{
+	if( !R_UseObjectMotionVectors() )
+	{
+		model->jointsMotionFrame = -1;
+		model->hasPrevJoints = false;
+		return 0;
+	}
+
+	const int frame = tr.frameCount;
+	if( model->jointsMotionFrame != frame )
+	{
+		const int numJoints = model->numInvertedJoints;
+		if( model->numMotionJoints != numJoints )
+		{
+			// first use or a different skeleton: (re)allocate and drop any history
+			if( model->jointsInvertedLast != NULL )
+			{
+				Mem_Free( model->jointsInvertedLast );
+			}
+			if( model->jointsInvertedPrev != NULL )
+			{
+				Mem_Free( model->jointsInvertedPrev );
+			}
+			model->jointsInvertedLast = ( idJointMat* )Mem_ClearedAlloc( numJoints * sizeof( idJointMat ), TAG_JOINTMAT );
+			model->jointsInvertedPrev = ( idJointMat* )Mem_ClearedAlloc( numJoints * sizeof( idJointMat ), TAG_JOINTMAT );
+			model->numMotionJoints = numJoints;
+			model->jointsMotionFrame = -1;
+		}
+
+		model->hasPrevJoints = ( model->jointsMotionFrame == frame - 1 );
+		if( model->hasPrevJoints )
+		{
+			// last frame's joints become the previous joints
+			idJointMat* swap = model->jointsInvertedPrev;
+			model->jointsInvertedPrev = model->jointsInvertedLast;
+			model->jointsInvertedLast = swap;
+		}
+		memcpy( model->jointsInvertedLast, model->jointsInverted, numJoints * sizeof( idJointMat ) );
+		model->jointsMotionFrame = frame;
+	}
+
+	if( !model->hasPrevJoints )
+	{
+		return 0;
+	}
+
+	if( !vertexCache.CacheIsCurrent( model->jointsInvertedPrevBuffer ) )
+	{
+		model->jointsInvertedPrevBuffer = vertexCache.AllocJoint( model->jointsInvertedPrev, model->numMotionJoints, sizeof( idJointMat ), commandList );
+	}
+	return model->jointsInvertedPrevBuffer;
+}
+
+/*
+===================
 R_SetupDrawSurfJoints
 ===================
 */
@@ -283,6 +360,7 @@ void R_SetupDrawSurfJoints( drawSurf_t* drawSurf, const srfTriangles_t* tri, con
 	if( tri->staticModelWithJoints == NULL || !r_useGPUSkinning.GetBool() )
 	{
 		drawSurf->jointCache = 0;
+		drawSurf->prevJointCache = 0;
 		return;
 	}
 	// RB end
@@ -295,6 +373,7 @@ void R_SetupDrawSurfJoints( drawSurf_t* drawSurf, const srfTriangles_t* tri, con
 		model->jointsInvertedBuffer = vertexCache.AllocJoint( model->jointsInverted, model->numInvertedJoints, sizeof( idJointMat ), commandList );
 	}
 	drawSurf->jointCache = model->jointsInvertedBuffer;
+	drawSurf->prevJointCache = R_SetupPrevDrawSurfJoints( model, commandList );
 }
 
 /*
@@ -501,6 +580,26 @@ void R_AddSingleModel( viewEntity_t* vEntity )
 
 	memcpy( vEntity->modelMatrix, entityDef->modelMatrix, sizeof( vEntity->modelMatrix ) );
 	R_MatrixMultiply( entityDef->modelMatrix, viewDef->worldSpace.modelViewMatrix, vEntity->modelViewMatrix );
+
+	// per-object motion vectors: advance the model matrix history once per frame (not per view,
+	// so subviews rendered in the same frame see the same history), then copy it for the back end
+	if( R_UseObjectMotionVectors() )
+	{
+		if( entityDef->motionFrameCount != tr.frameCount )
+		{
+			entityDef->hasPrevModelMatrix = ( entityDef->motionFrameCount == tr.frameCount - 1 );
+			memcpy( entityDef->prevModelMatrix, entityDef->lastModelMatrix, sizeof( entityDef->prevModelMatrix ) );
+			memcpy( entityDef->lastModelMatrix, entityDef->modelMatrix, sizeof( entityDef->lastModelMatrix ) );
+			entityDef->motionFrameCount = tr.frameCount;
+		}
+	}
+	else
+	{
+		entityDef->motionFrameCount = -1;
+		entityDef->hasPrevModelMatrix = false;
+	}
+	vEntity->hasPrevModelMatrix = entityDef->hasPrevModelMatrix;
+	memcpy( vEntity->prevModelMatrix, entityDef->prevModelMatrix, sizeof( vEntity->prevModelMatrix ) );
 
 	idRenderMatrix viewMat;
 	idRenderMatrix::Transpose( *( idRenderMatrix* )vEntity->modelViewMatrix, viewMat );

@@ -6,6 +6,7 @@ Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014-2024 Robert Beckebans
 Copyright (C) 2014-2016 Kot in Action Creative Artel
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -306,6 +307,9 @@ idCVar r_taaClampingFactor( "r_taaClampingFactor", "1.0", CVAR_RENDERER | CVAR_F
 idCVar r_taaNewFrameWeight( "r_taaNewFrameWeight", "0.1", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "" );
 idCVar r_taaMaxRadiance( "r_taaMaxRadiance", "10000", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "" );
 idCVar r_taaMotionVectors( "r_taaMotionVectors", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "" );
+idCVar r_taaObjectMotionVectors( "r_taaObjectMotionVectors", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "draw per-object motion vectors for moving entities and skinned meshes on top of the camera motion vectors" );
+idCVar r_showMotionVectors( "r_showMotionVectors", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "show the TAA motion vectors: black = no motion, hue = direction, brightness = speed" );
+idCVar r_showMotionVectorsScale( "r_showMotionVectorsScale", "16", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "motion in pixels that r_showMotionVectors draws at full brightness" );
 
 idCVar r_useCRTPostFX( "r_useCRTPostFX", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NEW, "RetroArch CRT shader: 1 = Matthias CRT, 1 = New Pixie, 2 = Zfast", 0, 3 );
 idCVar r_crtCurvature( "r_crtCurvature", "2", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "rounded borders" );

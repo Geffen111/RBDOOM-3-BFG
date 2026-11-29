@@ -6,6 +6,7 @@ Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2013-2022 Robert Beckebans
 Copyright (C) 2016-2017 Dustin Land
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -255,9 +256,11 @@ void idRenderBackend::Init()
 	currentVertexBuffer = nullptr;
 	currentIndexBuffer = nullptr;
 	currentJointBuffer = nullptr;
+	currentPrevJointBuffer = nullptr;
 	currentVertexOffset = 0;
 	currentIndexOffset = 0;
 	currentJointOffset = 0;
+	currentPrevJointOffset = 0;
 	prevBindingLayoutType = -1;
 
 	deviceManager->GetDevice()->waitForIdle();
@@ -432,6 +435,47 @@ void idRenderBackend::DrawElementsWithCounters( const drawSurf_t* surf, bool sha
 
 		currentJointBuffer = jointBuffer->GetAPIObject();
 		currentJointOffset = offset;
+	}
+
+	//
+	// previous-frame joints, only consumed by the per-object velocity pass
+	//
+	if( renderProgManager.BindingLayoutType() == BINDING_LAYOUT_VELOCITY_SKINNED )
+	{
+		nvrhi::IBuffer* prevJointBuffer = currentJointBuffer;	// no history: velocity from the model matrix only
+		uint prevJointOffset = currentJointOffset;
+
+		const vertCacheHandle_t prevJointHandle = surf->prevJointCache;
+		if( prevJointHandle )
+		{
+			const idUniformBuffer* buffer = nullptr;
+
+			if( vertexCache.CacheIsStatic( prevJointHandle ) )
+			{
+				buffer = &vertexCache.staticData.jointBuffer;
+			}
+			else
+			{
+				const uint64 frameNum = static_cast<uint64>( prevJointHandle >> VERTCACHE_FRAME_SHIFT ) & VERTCACHE_FRAME_MASK;
+				if( frameNum != ( ( vertexCache.currentFrame - 1 ) & VERTCACHE_FRAME_MASK ) )
+				{
+					idLib::Warning( "RB_DrawElementsWithCounters, prevJointBuffer == NULL" );
+					return;
+				}
+				buffer = &vertexCache.frameData[vertexCache.drawListNum].jointBuffer;
+			}
+
+			prevJointBuffer = buffer->GetAPIObject();
+			prevJointOffset = static_cast<uint>( prevJointHandle >> VERTCACHE_OFFSET_SHIFT ) & VERTCACHE_OFFSET_MASK;
+		}
+
+		if( currentPrevJointBuffer != prevJointBuffer || currentPrevJointOffset != prevJointOffset )
+		{
+			changeState = true;
+		}
+
+		currentPrevJointBuffer = prevJointBuffer;
+		currentPrevJointOffset = prevJointOffset;
 	}
 
 	//
@@ -697,6 +741,41 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			bindings[0] = uniformsBindingSetItem;
 			bindings[1].resourceHandle = currentJointBuffer;
 			bindings[1].range = nvrhi::BufferRange{ currentJointOffset, sizeof( idVec4 )* numBoneMatrices };
+		}
+	}
+	else if( type == BINDING_LAYOUT_VELOCITY )
+	{
+		if( desc[0].bindings.empty() )
+		{
+			desc[0].bindings =
+			{
+				uniformsBindingSetItem
+			};
+		}
+		else
+		{
+			desc[0].bindings[0] = uniformsBindingSetItem;
+		}
+	}
+	else if( type == BINDING_LAYOUT_VELOCITY_SKINNED )
+	{
+		if( desc[0].bindings.empty() )
+		{
+			desc[0].bindings =
+			{
+				uniformsBindingSetItem,
+				nvrhi::BindingSetItem::StructuredBuffer_SRV( 11, currentJointBuffer, nvrhi::Format::UNKNOWN, nvrhi::BufferRange( currentJointOffset, sizeof( idVec4 ) * numBoneMatrices ) ),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV( 12, currentPrevJointBuffer, nvrhi::Format::UNKNOWN, nvrhi::BufferRange( currentPrevJointOffset, sizeof( idVec4 ) * numBoneMatrices ) )
+			};
+		}
+		else
+		{
+			auto& bindings = desc[0].bindings;
+			bindings[0] = uniformsBindingSetItem;
+			bindings[1].resourceHandle = currentJointBuffer;
+			bindings[1].range = nvrhi::BufferRange{ currentJointOffset, sizeof( idVec4 )* numBoneMatrices };
+			bindings[2].resourceHandle = currentPrevJointBuffer;
+			bindings[2].range = nvrhi::BufferRange{ currentPrevJointOffset, sizeof( idVec4 )* numBoneMatrices };
 		}
 	}
 	else if( type == BINDING_LAYOUT_AMBIENT_LIGHTING_IBL )

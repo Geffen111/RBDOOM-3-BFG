@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2020 Stephen Pridham (Mikkelsen tangent space support)
 Copyright (C) 2021-2024 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -2040,6 +2041,7 @@ void R_InitDrawSurfFromTri( drawSurf_t& ds, srfTriangles_t& tri, nvrhi::ICommand
 	ds.ambientCache = tri.ambientCache;
 	ds.indexCache = tri.indexCache;
 	ds.jointCache = 0;
+	ds.prevJointCache = 0;
 }
 
 /*

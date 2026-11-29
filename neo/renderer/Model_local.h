@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2012-2021 Robert Beckebans
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -144,6 +145,15 @@ public:
 	int							numInvertedJoints;
 	idJointMat* 				jointsInverted;
 	vertCacheHandle_t			jointsInvertedBuffer;
+
+	// per-object motion vectors: the inverted joints of the previous frame for the velocity pass,
+	// advanced once per tr.frameCount in R_SetupDrawSurfJoints (the cached dynamic model is per entity)
+	idJointMat* 				jointsInvertedLast;		// jointsInverted as of jointsMotionFrame
+	idJointMat* 				jointsInvertedPrev;		// jointsInverted in the frame before jointsMotionFrame
+	int							numMotionJoints;		// allocated size of the two arrays above
+	int							jointsMotionFrame;		// -1 = never
+	bool						hasPrevJoints;
+	vertCacheHandle_t			jointsInvertedPrevBuffer;
 
 protected:
 	int							lastModifiedFrame;

@@ -6,6 +6,7 @@ Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2016-2017 Dustin Land
 Copyright (C) 2017-2023 Robert Beckebans
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -189,6 +190,8 @@ private:
 	void				ShadowAtlasPass( const viewDef_t* _viewDef );
 
 	void				DrawMotionVectors();
+	void				DrawObjectMotionVectors( const idRenderMatrix& prevViewProj );
+	void				ShowMotionVectors();
 	void				TemporalAAPass( const viewDef_t* _viewDef );
 
 	// RB: outdated HDR stuff
@@ -372,6 +375,8 @@ private:
 	nvrhi::BindingLayoutHandle		currentBindingLayout;
 	nvrhi::IBuffer*					currentJointBuffer;
 	uint							currentJointOffset;
+	nvrhi::IBuffer*					currentPrevJointBuffer;		// previous-frame joints for the velocity pass
+	uint							currentPrevJointOffset;
 	nvrhi::GraphicsPipelineHandle	currentPipeline;
 
 	idStaticList<nvrhi::BindingSetHandle, nvrhi::c_MaxBindingLayouts> currentBindingSets;

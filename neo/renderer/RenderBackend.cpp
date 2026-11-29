@@ -7,6 +7,7 @@ Copyright (C) 2014 Carl Kenner
 Copyright (C) 2016-2017 Dustin Land
 Copyright (C) 2013-2024 Robert Beckebans
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -103,6 +104,19 @@ RB_SetMVP
 void RB_SetMVP( const idRenderMatrix& mvp )
 {
 	SetVertexParms( RENDERPARM_MVPMATRIX_X, mvp[0], 4 );
+}
+
+/*
+================
+RB_SetVelocityMVPs
+
+per-object velocity pass: the unjittered MVP of this frame and of the previous frame
+================
+*/
+static void RB_SetVelocityMVPs( const idRenderMatrix& unjitteredMVP, const idRenderMatrix& prevMVP )
+{
+	SetVertexParms( RENDERPARM_UNJITTERED_MVPMATRIX_X, unjitteredMVP[0], 4 );
+	SetVertexParms( RENDERPARM_PREV_MVPMATRIX_X, prevMVP[0], 4 );
 }
 
 /*
@@ -4962,6 +4976,10 @@ void idRenderBackend::DrawMotionVectors()
 	// in stereo rendering, each eye needs to get a separate previous frame mvp
 	int mvpIndex = ( viewDef->renderView.viewEyeBuffer == 1 ) ? 1 : 0;
 
+	// the previous frame's unjittered view-projection, for the per-object velocity pass below
+	// (prevMVP is overwritten with this frame's before the camera pass draws)
+	const idRenderMatrix prevViewProj = prevMVP[mvpIndex];
+
 	// derive the matrix to go from current pixels to previous frame pixels
 	bool cameraMoved = false;
 	idRenderMatrix	motionMatrix;
@@ -5009,8 +5027,143 @@ void idRenderBackend::DrawMotionVectors()
 		DrawElementsWithCounters( &unitSquareSurface );
 	}
 
+	// the camera reprojection above is exact for static geometry only: overdraw the objects that move on their own
+	if( R_UseObjectMotionVectors() && prevViewsValid )
+	{
+		DrawObjectMotionVectors( prevViewProj );
+	}
+
 	renderLog.CloseBlock();
 	renderLog.CloseMainBlock();
+}
+
+/*
+==================
+idRenderBackend::DrawObjectMotionVectors
+
+The camera reprojection in DrawMotionVectors derives motion from the depth buffer and the camera
+matrices alone, so anything that moves on its own (monsters, skinned meshes, doors, lifts, the
+weapon) gets the camera's motion instead of its own. This overdraws exactly those surfaces with
+their real per-vertex motion: this frame's and the previous frame's unjittered clip positions,
+depth tested EQUAL against the depth prepass so only the visible surface writes.
+==================
+*/
+void idRenderBackend::DrawObjectMotionVectors( const idRenderMatrix& prevViewProj )
+{
+	if( globalFramebuffers.taaMotionVectorsDepthFBO == NULL )
+	{
+		// MSAA: the scene depth can't be attached next to the single sampled motion vectors
+		return;
+	}
+
+	renderLog.OpenBlock( "Render_ObjectMotionVectors" );
+
+	globalFramebuffers.taaMotionVectorsDepthFBO->Bind();
+
+	// only the surface that won the depth prepass writes, and nothing writes depth
+	GL_State( GLS_DEPTHFUNC_EQUAL | GLS_DEPTHMASK | GLS_CULL_TWOSIDED );
+
+	const viewEntity_t* lastSpace = NULL;
+
+	drawSurf_t** drawSurfs = ( drawSurf_t** )&viewDef->drawSurfs[0];
+	for( int surfNum = 0; surfNum < viewDef->numDrawSurfs; surfNum++ )
+	{
+		const drawSurf_t* surf = drawSurfs[ surfNum ];
+		const viewEntity_t* space = surf->space;
+		const idMaterial* shader = surf->material;
+
+		// the world never moves and 3D GUIs are panels on static entities: the camera pass is exact for them
+		if( space == NULL || space == &viewDef->worldSpace || space->isGuiSurface || shader == NULL )
+		{
+			continue;
+		}
+
+		// only surfaces that were drawn into the depth prepass can pass the EQUAL test, and deformed
+		// surfaces (sprites, particles, ...) are regenerated every frame so they have no history
+		if( shader->Coverage() == MC_TRANSLUCENT || shader->HasSubview() || shader->Deform() != DFRM_NONE )
+		{
+			continue;
+		}
+
+		const bool skinned = ( surf->jointCache != 0 );
+		const bool moved = space->hasPrevModelMatrix && memcmp( space->modelMatrix, space->prevModelMatrix, sizeof( space->modelMatrix ) ) != 0;
+		const bool animated = skinned && ( surf->prevJointCache != 0 );
+
+		if( !moved && !animated )
+		{
+			// static relative to the world: the camera pass already has it right
+			continue;
+		}
+
+		if( space != lastSpace )
+		{
+			idRenderMatrix modelMatrix;
+			idRenderMatrix prevModelMatrix;
+			idRenderMatrix::Transpose( *( const idRenderMatrix* )space->modelMatrix, modelMatrix );
+			idRenderMatrix::Transpose( *( const idRenderMatrix* )( space->hasPrevModelMatrix ? space->prevModelMatrix : space->modelMatrix ), prevModelMatrix );
+
+			// both frames are built the same way, so next frame's previous MVP is bit-identical to this
+			// frame's current MVP and a static object under a static camera yields exactly zero
+			idRenderMatrix currMVP;
+			idRenderMatrix prevMVP;
+			idRenderMatrix::Multiply( viewDef->worldSpace.unjitteredMVP, modelMatrix, currMVP );
+			idRenderMatrix::Multiply( prevViewProj, prevModelMatrix, prevMVP );
+
+			// SV_Position must be bit-identical to the depth prepass: jittered and depth-hacked
+			RB_SetMVP( space->mvp );
+			RB_SetVelocityMVPs( currMVP, prevMVP );
+
+			lastSpace = space;
+		}
+
+		if( skinned )
+		{
+			renderProgManager.BindShader_VelocitySkinned();
+		}
+		else
+		{
+			renderProgManager.BindShader_Velocity();
+		}
+
+		DrawElementsWithCounters( surf );
+	}
+
+	// the MVP was changed behind the back of the regular per-surface state tracking
+	currentSpace = NULL;
+
+	renderLog.CloseBlock();
+}
+
+/*
+==================
+idRenderBackend::ShowMotionVectors
+
+r_showMotionVectors: replace the tonemapped view with a visualisation of the motion vectors
+==================
+*/
+void idRenderBackend::ShowMotionVectors()
+{
+	renderLog.OpenBlock( "Render_ShowMotionVectors" );
+
+	globalFramebuffers.ldrFBO->Bind();
+
+	GL_State( GLS_DEPTHFUNC_ALWAYS | GLS_DEPTHMASK | GLS_CULL_TWOSIDED );
+
+	renderProgManager.BindShader_DebugMotionVectors();
+
+	// rpOverbright.x = motion in pixels that is drawn at full brightness
+	float scaleParm[4] = { r_showMotionVectorsScale.GetFloat(), 0.0f, 0.0f, 0.0f };
+	SetFragmentParm( RENDERPARM_OVERBRIGHT, scaleParm );
+
+	GL_SelectTexture( 0 );
+	globalImages->taaMotionVectorsImage->Bind();
+
+	currentSpace = NULL;
+	RB_SetMVP( renderMatrix_fullscreen );
+
+	DrawElementsWithCounters( &unitSquareSurface );
+
+	renderLog.CloseBlock();
 }
 
 void idRenderBackend::TemporalAAPass( const viewDef_t* _viewDef )
@@ -6026,6 +6179,11 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 
 		renderLog.CloseBlock();
 		renderLog.CloseMainBlock();
+
+		if( r_showMotionVectors.GetBool() && ( R_UseTemporalAA() || r_motionBlur.GetInteger() > 0 ) )
+		{
+			ShowMotionVectors();
+		}
 	}
 
 	//-------------------------------------------------

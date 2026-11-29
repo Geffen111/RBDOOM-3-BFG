@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014-2020 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -36,6 +37,11 @@ idRenderEntityLocal::idRenderEntityLocal()
 {
 	memset( &parms, 0, sizeof( parms ) );
 	memset( modelMatrix, 0, sizeof( modelMatrix ) );
+
+	motionFrameCount		= -1;
+	hasPrevModelMatrix		= false;
+	memset( lastModelMatrix, 0, sizeof( lastModelMatrix ) );
+	memset( prevModelMatrix, 0, sizeof( prevModelMatrix ) );
 
 	world					= NULL;
 	index					= 0;

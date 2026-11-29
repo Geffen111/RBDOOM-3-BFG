@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2013-2025 Robert Beckebans
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -80,7 +81,7 @@ static void R_ReloadShaders( const idCmdArgs& args )
 uniformsLayout
 ================================================================================================
 */
-nvrhi::BindingLayoutHandle idRenderProgManager::uniformsLayout( bindingLayoutType_t layoutType, bool skinning )
+nvrhi::BindingLayoutHandle idRenderProgManager::uniformsLayout( bindingLayoutType_t layoutType, bool skinning, bool prevSkinning )
 {
 	// SRS - Create initial layout item based on choice of static vs. volatile constant buffer
 	auto rpLayoutItem = layoutTypeAttributes[layoutType].cbStatic ? nvrhi::BindingLayoutItem::ConstantBuffer( 0 ) : nvrhi::BindingLayoutItem::VolatileConstantBuffer( 0 );
@@ -92,7 +93,18 @@ nvrhi::BindingLayoutHandle idRenderProgManager::uniformsLayout( bindingLayoutTyp
 	}
 
 	// SRS - Create and return uniforms layout based on above choices and skinning enablement
-	if( skinning )
+	if( skinning && prevSkinning )
+	{
+		// velocity pass: current joints at t11 and the previous frame's joints at t12
+		auto velocityLayoutDesc = nvrhi::BindingLayoutDesc()
+								  .setVisibility( nvrhi::ShaderType::All )
+								  .addItem( rpLayoutItem )
+								  .addItem( nvrhi::BindingLayoutItem::StructuredBuffer_SRV( 11 ) )	// joint buffer
+								  .addItem( nvrhi::BindingLayoutItem::StructuredBuffer_SRV( 12 ) );	// previous-frame joint buffer
+
+		return device->createBindingLayout( velocityLayoutDesc );
+	}
+	else if( skinning )
 	{
 		auto skinningLayoutDesc = nvrhi::BindingLayoutDesc()
 								  .setVisibility( nvrhi::ShaderType::All )
@@ -213,7 +225,8 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 			rpMaximalSet11.Num() * sizeof( idVec4 ) > sizeof( rpMaximalSet ) ||
 			rpNominalSet12.Num() * sizeof( idVec4 ) > sizeof( rpNominalSet ) ||
 			rpNominalSet13.Num() * sizeof( idVec4 ) > sizeof( rpNominalSet ) ||
-			rpMaximalSet14.Num() * sizeof( idVec4 ) > sizeof( rpMaximalSet ) )
+			rpMaximalSet14.Num() * sizeof( idVec4 ) > sizeof( rpMaximalSet ) ||
+			rpNominalSet15.Num() * sizeof( idVec4 ) > sizeof( rpNominalSet ) )
 	{
 		common->FatalError( "Renderparm subset sizes exceed push constant buffer sizes" );
 	}
@@ -387,6 +400,17 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 				renderParmLayoutTypes[rpMaximalSet14[i]].AddUnique( ( bindingLayoutType_t )layoutType );
 			}
 		}
+		else if( rpNominalSet15LayoutTypes.Find( ( bindingLayoutType_t )layoutType ) )
+		{
+			layoutTypeAttributes[layoutType].rpSubSet  = renderParmSet15;
+			layoutTypeAttributes[layoutType].rpBufSize = rpNominalSet15.Num() * sizeof( idVec4 );
+			layoutTypeAttributes[layoutType].cbStatic  = false;
+
+			for( int i = 0; i < rpNominalSet15.Num(); i++ )
+			{
+				renderParmLayoutTypes[rpNominalSet15[i]].AddUnique( ( bindingLayoutType_t )layoutType );
+			}
+		}
 		else
 		{
 			layoutTypeAttributes[layoutType].rpSubSet  = renderParmNullSet;
@@ -456,6 +480,9 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 
 	bindingLayouts[BINDING_LAYOUT_CONSTANT_BUFFER_ONLY] = { uniformsLayout( BINDING_LAYOUT_CONSTANT_BUFFER_ONLY, false ) };
 	bindingLayouts[BINDING_LAYOUT_CONSTANT_BUFFER_ONLY_SKINNED] = { uniformsLayout( BINDING_LAYOUT_CONSTANT_BUFFER_ONLY_SKINNED, true ) };
+
+	bindingLayouts[BINDING_LAYOUT_VELOCITY] = { uniformsLayout( BINDING_LAYOUT_VELOCITY, false ) };
+	bindingLayouts[BINDING_LAYOUT_VELOCITY_SKINNED] = { uniformsLayout( BINDING_LAYOUT_VELOCITY_SKINNED, true, true ) };
 
 	auto defaultMaterialLayoutDesc = nvrhi::BindingLayoutDesc()
 									 .setVisibility( nvrhi::ShaderType::Pixel )
@@ -922,6 +949,9 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 
 		// SRS - changed from BUILTIN_MOTION_BLUR to BUILTIN_TAA_MOTION_VECTORS
 		{ BUILTIN_TAA_MOTION_VECTORS, "builtin/post/motionBlur", "_vectors", { { "VECTORS_ONLY", "1" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TAA_MOTION_VECTORS ) } }, false, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_TAA_MOTION_VECTORS },
+		{ BUILTIN_VELOCITY, "builtin/velocity", "", { { "USE_GPU_SKINNING", "0" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_VELOCITY ) } }, false, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_VELOCITY },
+		{ BUILTIN_VELOCITY_SKINNED, "builtin/velocity", "_skinned", { { "USE_GPU_SKINNING", "1" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_VELOCITY_SKINNED ) } }, true, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_VELOCITY_SKINNED },
+		{ BUILTIN_DEBUG_MOTION_VECTORS, "builtin/debug/debug_motionvectors", "", { { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_POST_PROCESS ) } }, false, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_POST_PROCESS },
 
 		// RB: without access to the renderpass code itself we don't know wether we need the push constants or constant buffer versions
 		{ BUILTIN_TAA_RESOLVE, "builtin/post/taa", "", { { "SAMPLE_COUNT", "1" }, { "USE_CATMULL_ROM_FILTER", "1" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TAA_RESOLVE ) } }, false, SHADER_STAGE_COMPUTE, LAYOUT_UNKNOWN, BINDING_LAYOUT_TAA_RESOLVE },
@@ -1032,6 +1062,7 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 		renderProgs[builtinShaders[BUILTIN_BUMPY_ENVIRONMENT2_SKINNED]].usesJoints = true;
 		renderProgs[builtinShaders[BUILTIN_BUMPY_ENVIRONMENT2_SSR_SKINNED]].usesJoints = true;
 		renderProgs[builtinShaders[BUILTIN_DEPTH_SKINNED]].usesJoints = true;
+		renderProgs[builtinShaders[BUILTIN_VELOCITY_SKINNED]].usesJoints = true;
 		renderProgs[builtinShaders[BUILTIN_BLENDLIGHT_SKINNED]].usesJoints = true;
 		renderProgs[builtinShaders[BUILTIN_FOG_SKINNED]].usesJoints = true;
 

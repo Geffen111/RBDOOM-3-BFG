@@ -6,6 +6,7 @@ Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2012-2023 Robert Beckebans
 Copyright (C) 2014-2016 Kot in Action Creative Artel
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -93,6 +94,7 @@ struct drawSurf_t
 	vertCacheHandle_t		indexCache;			// triIndex_t
 	vertCacheHandle_t		ambientCache;		// idDrawVert
 	vertCacheHandle_t		jointCache;			// idJointMat
+	vertCacheHandle_t		prevJointCache;		// idJointMat of the previous frame for the velocity pass, 0 = none
 	const viewEntity_t* 	space;
 	const idMaterial* 		material;			// may be NULL for shadow volumes
 	uint64					extraGLState;		// Extra GL state |'d with material->stage[].drawStateBits
@@ -280,6 +282,12 @@ public:
 	idRenderMatrix			modelRenderMatrix;
 	idRenderMatrix			inverseBaseModelProject;// transforms the unit cube to exactly cover the model in world space
 
+	// per-object motion vectors, advanced once per tr.frameCount (not per view) in R_AddSingleModel
+	int						motionFrameCount;		// frame in which lastModelMatrix was recorded, -1 = never
+	bool					hasPrevModelMatrix;		// prevModelMatrix is from the immediately preceding frame
+	float					lastModelMatrix[16];	// modelMatrix as of motionFrameCount
+	float					prevModelMatrix[16];	// modelMatrix in the frame before motionFrameCount
+
 	idRenderWorldLocal* 	world;
 	int						index;					// in world entityDefs
 
@@ -418,6 +426,10 @@ struct viewEntity_t
 
 	idRenderMatrix			mvp;
 	idRenderMatrix			unjitteredMVP;			// no TAA subpixel jittering
+
+	// per-object motion vectors: copied from the entityDef because the back end must not read it
+	bool					hasPrevModelMatrix;
+	float					prevModelMatrix[16];	// local coords to global coords in the previous frame
 
 	// parallelAddModels will build a chain of surfaces here that will need to
 	// be linked to the lights or added to the drawsurf list in a serial code section
@@ -831,6 +843,10 @@ enum bindingLayoutType_t
 
 	BINDING_LAYOUT_OCTAHEDRON_CUBE,
 	BINDING_LAYOUT_OCTAHEDRON_CUBE_SKINNED,
+
+	// per-object velocity pass: uniforms (+ current joints t11, previous-frame joints t12)
+	BINDING_LAYOUT_VELOCITY,
+	BINDING_LAYOUT_VELOCITY_SKINNED,
 
 	// NO GPU SKINNING ANYMORE
 	BINDING_LAYOUT_POST_PROCESS_INGAME,
@@ -1284,6 +1300,9 @@ extern idCVar r_taaClampingFactor;
 extern idCVar r_taaNewFrameWeight;
 extern idCVar r_taaMaxRadiance;
 extern idCVar r_taaMotionVectors;
+extern idCVar r_taaObjectMotionVectors;
+extern idCVar r_showMotionVectors;
+extern idCVar r_showMotionVectorsScale;
 
 extern idCVar r_useFilmicPostFX;
 extern idCVar r_useCRTPostFX;
@@ -1326,6 +1345,7 @@ INITIALIZATION
 bool R_UsePixelatedLook();
 
 bool R_UseTemporalAA();
+bool R_UseObjectMotionVectors();
 
 bool R_UseHiZ();
 

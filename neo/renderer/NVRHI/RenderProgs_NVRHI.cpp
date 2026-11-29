@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2013-2022 Robert Beckebans
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -518,6 +519,15 @@ void idRenderProgManager::SelectUniforms( renderParmSet_t* renderParmSet, int bi
 			for( int i = 0; i < rpMaximalSet14.Num(); i++ )
 			{
 				memcpy( &renderParmSet->maximalSet[i], &uniforms[rpMaximalSet14[i]], sizeof( idVec4 ) );
+			}
+			break;
+		}
+
+		case renderParmSet15:
+		{
+			for( int i = 0; i < rpNominalSet15.Num(); i++ )
+			{
+				memcpy( &renderParmSet->nominalSet[i], &uniforms[rpNominalSet15[i]], sizeof( idVec4 ) );
 			}
 			break;
 		}
