@@ -1374,6 +1374,7 @@ public:
 			SYSTEM_FIELD_RT_SHADOWS,		// fork: ray traced shadows
 			SYSTEM_FIELD_RT_SHADOW_SOFTNESS,
 			SYSTEM_FIELD_VOLUMETRIC_FOG,	// fork: lit volumetric fog
+			SYSTEM_FIELD_PARALLAX,			// fork: parallax occlusion mapping
 			// RB begin
 			SYSTEM_FIELD_RENDERMODE,
 			SYSTEM_FIELD_AMBIENT_BRIGHTNESS,
@@ -1428,6 +1429,8 @@ public:
 		float originalRTShadowSoftness;
 		int originalVolumetricFog;
 		float originalVolumetricFogDensity;
+		int originalParallax;
+		float originalParallaxScale;
 
 		idList<vidMode_t>			modeList;
 	};

@@ -48,6 +48,8 @@ extern idCVar r_rtShadows;
 extern idCVar r_rtShadowsLightRadius;
 extern idCVar r_volumetricFog;
 extern idCVar r_volumetricFogDensity;
+extern idCVar r_parallaxOcclusion;
+extern idCVar r_parallaxDerivedScale;
 extern idCVar r_graphicsAPI;
 int R_DLSSMenuState();
 int R_RTShadowsMenuState();
@@ -61,6 +63,17 @@ static int R_VolumetricFogMenuLevel()
 	}
 	const float density = r_volumetricFogDensity.GetFloat();
 	return ( density <= 0.035f ) ? 1 : ( ( density <= 0.07f ) ? 2 : 3 );
+}
+
+// the menu's parallax occlusion setting: 0 off, then subtle, normal and deep by derived depth
+static int R_ParallaxMenuLevel()
+{
+	if( !r_parallaxOcclusion.GetBool() )
+	{
+		return 0;
+	}
+	const float scale = r_parallaxDerivedScale.GetFloat();
+	return ( scale <= 0.375f ) ? 1 : ( ( scale <= 0.75f ) ? 2 : 3 );
 }
 
 /*
@@ -170,6 +183,14 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler* data )
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_VOLUMETRIC_FOG );
 	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
 	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_VOLUMETRIC_FOG );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Parallax Mapping" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_PARALLAX );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_PARALLAX );
 	options->AddChild( control );
 
 	// RB begin
@@ -511,6 +532,8 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData
 	originalRTShadowSoftness = r_rtShadowsLightRadius.GetFloat();
 	originalVolumetricFog = r_volumetricFog.GetInteger();
 	originalVolumetricFogDensity = r_volumetricFogDensity.GetFloat();
+	originalParallax = r_parallaxOcclusion.GetInteger();
+	originalParallaxScale = r_parallaxDerivedScale.GetFloat();
 
 	const int fullscreen = r_fullscreen.GetInteger();
 	if( fullscreen > 0 )
@@ -728,6 +751,20 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 			if( level > 0 )
 			{
 				r_volumetricFogDensity.SetFloat( densities[ level ] );
+			}
+			break;
+		}
+		case SYSTEM_FIELD_PARALLAX:
+		{
+			// off, subtle, normal, deep
+			static const int numValues = 4;
+			static const int values[numValues] = { 0, 1, 2, 3 };
+			static const float scales[numValues] = { 0.0f, 0.25f, 0.5f, 1.0f };
+			const int level = AdjustOption( R_ParallaxMenuLevel(), values, numValues, adjustAmount );
+			r_parallaxOcclusion.SetBool( level > 0 );
+			if( level > 0 )
+			{
+				r_parallaxDerivedScale.SetFloat( scales[ level ] );
 			}
 			break;
 		}
@@ -965,6 +1002,11 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 			static const char* levels[] = { "#str_swf_disabled", "Light", "Medium", "Heavy" };
 			return levels[ R_VolumetricFogMenuLevel() ];
 		}
+		case SYSTEM_FIELD_PARALLAX:
+		{
+			static const char* levels[] = { "#str_swf_disabled", "Subtle", "Normal", "Deep" };
+			return levels[ R_ParallaxMenuLevel() ];
+		}
 		case SYSTEM_FIELD_RENDERMODE:
 		{
 			static const int numValues = 10;
@@ -1106,7 +1148,8 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 
 	if( originalUseDLSS != r_useDLSS.GetInteger() || originalDLSSMode != r_dlssMode.GetInteger() ||
 			originalRTShadows != r_rtShadows.GetInteger() || originalRTShadowSoftness != r_rtShadowsLightRadius.GetFloat() ||
-			originalVolumetricFog != r_volumetricFog.GetInteger() || originalVolumetricFogDensity != r_volumetricFogDensity.GetFloat() )
+			originalVolumetricFog != r_volumetricFog.GetInteger() || originalVolumetricFogDensity != r_volumetricFogDensity.GetFloat() ||
+			originalParallax != r_parallaxOcclusion.GetInteger() || originalParallaxScale != r_parallaxDerivedScale.GetFloat() )
 	{
 		return true;
 	}
