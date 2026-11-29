@@ -414,6 +414,45 @@ bool R_UseRayTracedShadows()
 		   backEnd.GetRayTracingScene()->IsSupported();
 }
 
+/*
+=================
+R_DLSSMenuState / R_RTShadowsMenuState
+
+For the system options menu: 0 = usable, otherwise why not
+=================
+*/
+int R_DLSSMenuState()
+{
+	if( !DLSSPass::IsCompiledIn() )
+	{
+		return 1;	// build without USE_NGX
+	}
+	if( idStr::Icmp( r_graphicsAPI.GetString(), "dx12" ) != 0 )
+	{
+		return 2;	// DX12 only
+	}
+	DLSSPass* dlss = backEnd.GetDLSSPass();
+	if( r_useDLSS.GetBool() && dlss != nullptr && !dlss->IsAvailable() )
+	{
+		return 3;	// NGX refused: GPU, driver or missing DLL
+	}
+	return 0;
+}
+
+int R_RTShadowsMenuState()
+{
+	if( idStr::Icmp( r_graphicsAPI.GetString(), "dx12" ) != 0 )
+	{
+		return 2;	// DX12 only
+	}
+	RayTracingScene* scene = backEnd.GetRayTracingScene();
+	if( scene != nullptr && !scene->IsSupported() )
+	{
+		return 3;	// no DXR 1.1
+	}
+	return 0;
+}
+
 bool R_UseTemporalAA()
 {
 	if( !r_useTemporalAA.GetBool() )

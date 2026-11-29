@@ -14,6 +14,8 @@ The upstream readme follows unchanged after this section.
 | DLAA through NVIDIA NGX | Working on DX12, in builds made with your own DLSS SDK. Vulkan not yet. |
 | DLSS super resolution | Working on DX12 (Quality, Balanced, Performance, Ultra Performance). Vulkan not yet. |
 | Ray-traced shadows | Working on DX12 for the world, movers and skinned characters. Alpha-tested static surfaces (grates) still use shadow maps. |
+| Volumetric lighting and fog | Working on DX12. Vulkan compiled but not yet tested. |
+| Settings menu | DLSS, ray-traced shadows, shadow softness and volumetric fog are in System Options. |
 | Ray-traced reflections | Planned |
 
 ## Per-object motion vectors (2026-11-29)
@@ -138,6 +140,27 @@ With a zombie in view and game time frozen (4K, TAA, two runs of 230 frames each
 Not done yet: alpha-tested static surfaces (grates) in the acceleration structures, which would remove the shadow maps entirely, a denoiser for soft shadows, and Vulkan.
 
 This work also fixed an engine bug: the binding set cache compared each request with the descriptor NVRHI stored. NVRHI stores the unwrapped acceleration structure pointer, so a set holding one never matched, and a new descriptor set was created on every draw until D3D12 reported "Failed to grow a descriptor heap!". The cache now keeps the descriptor it was asked for.
+
+## Volumetric lighting and fog
+
+`r_volumetricFog 1` fills the air with a thin haze that every light lights, so lamps glow, light falls in shafts and the flashlight shows its cone. Walls, props and characters shadow the haze through the shadow map atlas, and also through shadow rays when `r_rtShadows 1` is on, because ray tracing leaves its casters out of the atlas. It works without DLSS and ray tracing.
+
+How it works: a froxel volume covers the view, with one column per 16x16 pixel tile and 64 depth slices spaced exponentially out to 4096 units. Each light adds its scattered light to the froxels inside its volume, using the same projection texture, falloff texture and shadow map as the interaction shaders. The volume is blended with last frame's reprojected volume to hide the per-frame sample jitter, integrated front to back, and applied to the HDR image at each pixel's depth before TAA or DLSS (`VolumetricFogPass`, `builtin/fog/volumetric_*.cs.hlsl`).
+
+| Cvar | Default | Purpose |
+|---|---|---|
+| `r_volumetricFog` | `0` | Turn the fog on. The System Options menu sets it with the density: Light 0.03, Medium 0.05, Heavy 0.1 |
+| `r_volumetricFogDensity` | `0.05` | Extinction per 1000 game units. Doom 3's lights keep their brightness across their whole volume and overlap a lot, so small values are enough; 0.3 turns the screen white |
+| `r_volumetricFogIntensity` | `1` | Scales the scattered light |
+| `r_volumetricFogAnisotropy` | `0.3` | Henyey-Greenstein g: 0 scatters evenly, nearer 1 brightens the fog when looking into a light |
+| `r_volumetricFogShadows` | `1` | Shadow the fog |
+| `r_volumetricFogTileSize`, `r_volumetricFogSlices`, `r_volumetricFogFar` | `16`, `64`, `4096` | Volume resolution and reach |
+| `r_volumetricFogTemporal` | `0.9` | Weight of last frame's volume |
+| `r_volumetricFogDebug` | `0` | 1 shows only the fog's light, 2 only its transmittance |
+
+Tested on alphalabs1 on the RTX 5090. With fog shadows off, the cyan light under the floor grates leaks up into the corridor air; with shadow maps or ray tracing it stays below and around the grates. A camera turn shows no smearing from the temporal blend. Cost at 3840x2160 with `com_speeds`: +0.16 ms with shadow maps (2.02 to 2.18 ms), +0.18 ms with ray-traced shadows, +0.11 ms at DLSS Quality, +0.25 ms with 8 pixel tiles.
+
+Not done yet: translucent surfaces drawn before the fog are fogged at the depth of the opaque surface behind them, and post-process surfaces (glass distortion, heat haze) are not fogged. There is no per-map or per-area density yet.
 
 ## NVIDIA DLSS is not included
 

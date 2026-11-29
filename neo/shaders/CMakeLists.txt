@@ -54,4 +54,6 @@ compile_shaders_all_platforms(
     SHADER_MODEL 6_5
     SHADER_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
     SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/builtin/lighting/interactionRT.vs.hlsl ${CMAKE_CURRENT_SOURCE_DIR}/builtin/lighting/interactionRT.ps.hlsl
+        ${CMAKE_CURRENT_SOURCE_DIR}/builtin/fog/volumetric_injectRT.cs.hlsl ${CMAKE_CURRENT_SOURCE_DIR}/builtin/fog/volumetric_inject.cs.hlsl
+        ${CMAKE_CURRENT_SOURCE_DIR}/builtin/fog/volumetric_common.inc.hlsl
 )

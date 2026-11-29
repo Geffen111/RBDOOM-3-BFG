@@ -4976,6 +4976,178 @@ void idRenderBackend::FogAllLights()
 	renderLog.CloseMainBlock();
 }
 
+/*
+==================
+idRenderBackend::DrawVolumetricFog
+
+lit fog in the air: every light's in-scattering goes into a froxel volume, which then fogs the
+HDR scene colour (see VolumetricFogPass)
+==================
+*/
+void idRenderBackend::DrawVolumetricFog( const viewDef_t* _viewDef )
+{
+	extern idCVar r_volumetricFog;
+	extern idCVar r_volumetricFogShadows;
+
+	if( !r_volumetricFog.GetBool() || volumetricFogPass == nullptr || currentFrameBuffer == nullptr )
+	{
+		return;
+	}
+
+	// the main 3D view only; the pass indexes the render targets from their corner
+	if( _viewDef->viewEntitys == NULL || _viewDef->isSubview || _viewDef->targetRender || _viewDef->isXraySubview ||
+			( _viewDef->renderView.rdflags & RDF_IRRADIANCE ) || _viewDef->viewport.x1 != 0 || _viewDef->viewport.y1 != 0 )
+	{
+		return;
+	}
+
+	const nvrhi::FramebufferDesc& fbDesc = ( ( nvrhi::IFramebuffer* )currentFrameBuffer->GetApiObject() )->getDesc();
+	if( fbDesc.colorAttachments.empty() || !fbDesc.depthAttachment.valid() )
+	{
+		return;
+	}
+
+	nvrhi::ITexture* colorTexture = fbDesc.colorAttachments[0].texture;
+	nvrhi::ITexture* depthTexture = fbDesc.depthAttachment.texture;
+	if( !colorTexture->getDesc().isUAV || colorTexture->getDesc().sampleCount > 1 )
+	{
+		return;
+	}
+
+	OPTICK_GPU_EVENT( "Render_VolumetricFog" );
+	renderLog.OpenBlock( "Render_VolumetricFog", colorBlue );
+
+	if( !volumetricFogPass->BeginView( commandList, _viewDef ) )
+	{
+		renderLog.CloseBlock();
+		return;
+	}
+
+	const bool shadows = r_volumetricFogShadows.GetBool() && !r_skipShadows.GetBool();
+	nvrhi::ITexture* shadowAtlas = ( shadows && r_useShadowAtlas.GetBool() ) ? ( nvrhi::ITexture* )globalImages->shadowAtlasImage->GetTextureHandle() : nullptr;
+	nvrhi::rt::IAccelStruct* rayTracedScene = ( shadows && rtShadowsActive && rtScene ) ? rtScene->GetTLAS() : nullptr;
+
+	const idVec3 viewOrigin = _viewDef->renderView.vieworg;
+	const idVec3 viewForward = _viewDef->renderView.viewaxis[0];
+	const float atlasScale = 1.0f / r_shadowMapAtlasSize.GetInteger();
+	const float lightScale = r_lightScale.GetFloat();
+
+	for( const viewLight_t* vLight = _viewDef->viewLights; vLight != NULL; vLight = vLight->next )
+	{
+		const idMaterial* lightShader = vLight->lightShader;
+		if( lightShader->IsFogLight() || lightShader->IsBlendLight() || lightShader->IsAmbientLight() || vLight->scissorRect.IsEmpty() )
+		{
+			continue;
+		}
+
+		nvrhi::ITexture* falloffTexture = vLight->falloffImage ? ( nvrhi::ITexture* )vLight->falloffImage->GetTextureHandle() : nullptr;
+		if( falloffTexture == nullptr )
+		{
+			continue;
+		}
+
+		VolumetricFogLight light;
+		light.type = vLight->parallel ? VolumetricFogLight::PARALLEL : ( vLight->pointLight ? VolumetricFogLight::POINT : VolumetricFogLight::PROJECTED );
+		light.origin = vLight->globalLightOrigin;
+		light.scissorRect = vLight->scissorRect;
+		light.falloffImage = falloffTexture;
+
+		// the light volume's extent along the view direction
+		ALIGNTYPE16 frustumCorners_t corners;
+		idRenderMatrix::GetFrustumCorners( corners, vLight->inverseBaseLightProject, bounds_zeroOneCube );
+		light.minDistance = idMath::INFINITUM;
+		light.maxDistance = -idMath::INFINITUM;
+		for( int i = 0; i < 8; i++ )
+		{
+			const float d = ( idVec3( corners.x[i], corners.y[i], corners.z[i] ) - viewOrigin ) * viewForward;
+			light.minDistance = Min( light.minDistance, d );
+			light.maxDistance = Max( light.maxDistance, d );
+		}
+		light.minDistance = Max( light.minDistance, 0.0f );
+
+		// shadows, set up as RenderInteractions does it, for a world space position
+		const bool hasShadow = vLight->shadowLOD > -1;
+		light.shadowMapped = shadowAtlas != nullptr && hasShadow && vLight->ImageAtlasPlaced();
+		light.rayTraced = rayTracedScene != nullptr && hasShadow;
+		light.shadowBiasScale = vLight->parallel ? r_shadowMapSunDepthBiasScale.GetFloat() : r_shadowMapRegularDepthBiasScale.GetFloat();
+		light.shadowTileScale = vLight->imageSize.x * atlasScale;
+		light.cascadeDistances = idVec4( _viewDef->frustumSplitDistances[0], _viewDef->frustumSplitDistances[1], _viewDef->frustumSplitDistances[2], _viewDef->frustumSplitDistances[3] );
+
+		for( int i = 0; i < 6; i++ )
+		{
+			light.shadowAtlasOffsets[i] = idVec4( vLight->imageAtlasOffset[i].x * atlasScale, vLight->imageAtlasOffset[i].y * atlasScale, 0.0f, 0.0f );
+			light.shadowMatrices[i].Identity();
+		}
+
+		if( light.shadowMapped )
+		{
+			const int numSides = vLight->parallel ? ( r_shadowMapSplits.GetInteger() + 1 ) : ( vLight->pointLight ? 6 : 1 );
+			for( int i = 0; i < numSides && i < 6; i++ )
+			{
+				idRenderMatrix shadowClip;
+				idRenderMatrix::Multiply( vLight->shadowP[i], vLight->shadowV[i], shadowClip );
+
+				if( vLight->parallel || vLight->pointLight )
+				{
+					idRenderMatrix::Multiply( renderMatrix_clipSpaceToWindowSpace, shadowClip, light.shadowMatrices[i] );
+				}
+				else
+				{
+					light.shadowMatrices[i] = shadowClip;
+				}
+			}
+		}
+
+		// one injection per light stage, like the interaction passes
+		const float* lightRegs = vLight->shaderRegisters;
+		for( int lightStageNum = 0; lightStageNum < lightShader->GetNumStages(); lightStageNum++ )
+		{
+			const shaderStage_t* lightStage = lightShader->GetStage( lightStageNum );
+			if( !lightRegs[ lightStage->conditionRegister ] || lightStage->texture.image == NULL )
+			{
+				continue;
+			}
+
+			light.color.Set(
+				lightScale * lightRegs[ lightStage->color.registers[0] ],
+				lightScale * lightRegs[ lightStage->color.registers[1] ],
+				lightScale * lightRegs[ lightStage->color.registers[2] ] );
+
+			if( light.color.x <= 0.0f && light.color.y <= 0.0f && light.color.z <= 0.0f )
+			{
+				continue;
+			}
+
+			light.projectionImage = ( nvrhi::ITexture* )lightStage->texture.image->GetTextureHandle();
+			if( light.projectionImage == nullptr )
+			{
+				continue;
+			}
+
+			for( int i = 0; i < 4; i++ )
+			{
+				light.projection[i] = vLight->lightProject[i];
+			}
+
+			if( lightStage->texture.hasMatrix )
+			{
+				float lightTextureMatrix[16];
+				RB_GetShaderTextureMatrix( lightRegs, &lightStage->texture, lightTextureMatrix );
+				RB_BakeTextureMatrixIntoTexgen( light.projection, lightTextureMatrix );
+			}
+
+			volumetricFogPass->AddLight( commandList, light, shadowAtlas, light.rayTraced ? rayTracedScene : nullptr );
+		}
+	}
+
+	volumetricFogPass->Finish( commandList, depthTexture, colorTexture );
+
+	// the compute passes replaced the command list's graphics state: make the next draw set it again
+	currentPipeline = nullptr;
+
+	renderLog.CloseBlock();
+}
+
 void idRenderBackend::DrawMotionVectors()
 {
 	if( !viewDef->viewEntitys )
@@ -6309,6 +6481,14 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 	// so they are properly dimmed down
 	//-------------------------------------------------
 	FogAllLights();
+
+	//-------------------------------------------------
+	// lit volumetric fog over everything drawn so far
+	//-------------------------------------------------
+	if( is3D )
+	{
+		DrawVolumetricFog( _viewDef );
+	}
 
 	//-------------------------------------------------
 	// now draw any screen warping post-process effects using _currentRender

@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -1369,6 +1370,10 @@ public:
 			SYSTEM_FIELD_FRAMERATE,
 			SYSTEM_FIELD_VSYNC,
 			SYSTEM_FIELD_ANTIALIASING,
+			SYSTEM_FIELD_DLSS,				// fork: NVIDIA DLSS mode
+			SYSTEM_FIELD_RT_SHADOWS,		// fork: ray traced shadows
+			SYSTEM_FIELD_RT_SHADOW_SOFTNESS,
+			SYSTEM_FIELD_VOLUMETRIC_FOG,	// fork: lit volumetric fog
 			// RB begin
 			SYSTEM_FIELD_RENDERMODE,
 			SYSTEM_FIELD_AMBIENT_BRIGHTNESS,
@@ -1417,6 +1422,12 @@ public:
 		int originalPostProcessing;
 		int originalCRTPostFX;
 		// RB end
+		int originalUseDLSS;
+		int originalDLSSMode;
+		int originalRTShadows;
+		float originalRTShadowSoftness;
+		int originalVolumetricFog;
+		float originalVolumetricFogDensity;
 
 		idList<vidMode_t>			modeList;
 	};

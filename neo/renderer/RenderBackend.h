@@ -42,6 +42,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "Passes/TemporalAntiAliasingPass.h"
 #include "Passes/DLSSPass.h"
 #include "Passes/RayTracingScene.h"
+#include "Passes/VolumetricFogPass.h"
 
 #include "PipelineCache.h"
 
@@ -171,6 +172,7 @@ private:
 	void				T_BasicFog( const drawSurf_t* drawSurfs, const idPlane fogPlanes[ 4 ], const idRenderMatrix* inverseBaseLightProject );
 	void				FogPass( const drawSurf_t* drawSurfs,  const drawSurf_t* drawSurfs2, const viewLight_t* vLight );
 	void				FogAllLights();
+	void				DrawVolumetricFog( const viewDef_t* _viewDef );
 
 	void				SetupInteractionStage( const shaderStage_t* surfaceStage, const float* surfaceRegs, const float lightColor[4],
 			idVec4 matrix[2], float color[4] );
@@ -407,6 +409,7 @@ private:
 	bool							dlssWasActive;
 	RayTracingScene*				rtScene;				// ray traced shadow BVHs, outlives ClearCaches
 	bool							rtShadowsActive;		// this view's interactions trace against rtScene
+	VolumetricFogPass*				volumetricFogPass;
 	idVec4							rtAtlasOffset1;			// current light's rpShadowAtlasOffsets[1], kept to add the entity id
 	bool							viewUpscaledToWindow;	// this view's scene colour now fills _taaResolved at the window size
 

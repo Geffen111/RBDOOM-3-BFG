@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014-2023 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -40,6 +41,27 @@ extern idCVar s_volume_dB;
 extern idCVar r_exposure; // RB: use this to control HDR exposure or brightness in LDR mode
 extern idCVar r_lightScale;
 extern idCVar r_useSSR;
+// fork: DLSS and ray traced shadows
+extern idCVar r_useDLSS;
+extern idCVar r_dlssMode;
+extern idCVar r_rtShadows;
+extern idCVar r_rtShadowsLightRadius;
+extern idCVar r_volumetricFog;
+extern idCVar r_volumetricFogDensity;
+extern idCVar r_graphicsAPI;
+int R_DLSSMenuState();
+int R_RTShadowsMenuState();
+
+// the menu's volumetric fog setting: 0 off, then light, medium and heavy by density
+static int R_VolumetricFogMenuLevel()
+{
+	if( !r_volumetricFog.GetBool() )
+	{
+		return 0;
+	}
+	const float density = r_volumetricFogDensity.GetFloat();
+	return ( density <= 0.035f ) ? 1 : ( ( density <= 0.07f ) ? 2 : 3 );
+}
 
 /*
 ========================
@@ -115,6 +137,39 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler* data )
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_ANTIALIASING );
 	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
 	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_ANTIALIASING );
+	options->AddChild( control );
+
+	// fork: NVIDIA DLSS and ray traced shadows
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "NVIDIA DLSS" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_DLSS );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_DLSS );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Ray Traced Shadows" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_RT_SHADOWS );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_RT_SHADOWS );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Shadow Softness" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_RT_SHADOW_SOFTNESS );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_RT_SHADOW_SOFTNESS );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Volumetric Fog" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_VOLUMETRIC_FOG );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_VOLUMETRIC_FOG );
 	options->AddChild( control );
 
 	// RB begin
@@ -450,6 +505,12 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData
 	originalPostProcessing = r_useFilmicPostFX.GetInteger();
 	originalCRTPostFX = r_useCRTPostFX.GetInteger();
 	// RB end
+	originalUseDLSS = r_useDLSS.GetInteger();
+	originalDLSSMode = r_dlssMode.GetInteger();
+	originalRTShadows = r_rtShadows.GetInteger();
+	originalRTShadowSoftness = r_rtShadowsLightRadius.GetFloat();
+	originalVolumetricFog = r_volumetricFog.GetInteger();
+	originalVolumetricFogDensity = r_volumetricFogDensity.GetFloat();
 
 	const int fullscreen = r_fullscreen.GetInteger();
 	if( fullscreen > 0 )
@@ -612,6 +673,62 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 #endif
 
 			r_antiAliasing.SetInteger( AdjustOption( r_antiAliasing.GetInteger(), values, numValues, adjustAmount ) );
+			break;
+		}
+		case SYSTEM_FIELD_DLSS:
+		{
+			if( R_DLSSMenuState() == 1 || R_DLSSMenuState() == 2 )
+			{
+				break;
+			}
+			// -1 = off, 0 = DLAA, 1-4 = Quality .. Ultra Performance
+			static const int numValues = 6;
+			static const int values[numValues] = { -1, 0, 1, 2, 3, 4 };
+			const int current = r_useDLSS.GetBool() ? r_dlssMode.GetInteger() : -1;
+			const int option = AdjustOption( current, values, numValues, adjustAmount );
+			if( option < 0 )
+			{
+				r_useDLSS.SetBool( false );
+			}
+			else
+			{
+				r_useDLSS.SetBool( true );
+				r_dlssMode.SetInteger( option );
+				// DLSS takes the place of the TAA resolve
+				r_antiAliasing.SetInteger( ANTI_ALIASING_TAA );
+			}
+			break;
+		}
+		case SYSTEM_FIELD_RT_SHADOWS:
+		{
+			if( R_RTShadowsMenuState() != 0 )
+			{
+				break;
+			}
+			static const int numValues = 2;
+			static const int values[numValues] = { 0, 1 };
+			r_rtShadows.SetInteger( AdjustOption( r_rtShadows.GetInteger(), values, numValues, adjustAmount ) );
+			break;
+		}
+		case SYSTEM_FIELD_RT_SHADOW_SOFTNESS:
+		{
+			static const int numValues = 4;
+			static const int values[numValues] = { 0, 2, 4, 8 };
+			r_rtShadowsLightRadius.SetFloat( float( AdjustOption( idMath::Ftoi( r_rtShadowsLightRadius.GetFloat() ), values, numValues, adjustAmount ) ) );
+			break;
+		}
+		case SYSTEM_FIELD_VOLUMETRIC_FOG:
+		{
+			// off, light, medium, heavy
+			static const int numValues = 4;
+			static const int values[numValues] = { 0, 1, 2, 3 };
+			static const float densities[numValues] = { 0.0f, 0.03f, 0.05f, 0.1f };
+			const int level = AdjustOption( R_VolumetricFogMenuLevel(), values, numValues, adjustAmount );
+			r_volumetricFog.SetBool( level > 0 );
+			if( level > 0 )
+			{
+				r_volumetricFogDensity.SetFloat( densities[ level ] );
+			}
 			break;
 		}
 		// RB begin
@@ -797,6 +914,57 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 
 			return values[ r_antiAliasing.GetInteger() ];
 		}
+		case SYSTEM_FIELD_DLSS:
+		{
+			switch( R_DLSSMenuState() )
+			{
+				case 1:
+					return "Not in this build";
+				case 2:
+					return "DirectX 12 only";
+				case 3:
+					return "Not available";
+			}
+			if( !r_useDLSS.GetBool() )
+			{
+				return "#str_swf_disabled";
+			}
+			static const char* modes[] = { "DLAA", "Quality", "Balanced", "Performance", "Ultra Performance" };
+			return modes[ idMath::ClampInt( 0, 4, r_dlssMode.GetInteger() ) ];
+		}
+		case SYSTEM_FIELD_RT_SHADOWS:
+		{
+			switch( R_RTShadowsMenuState() )
+			{
+				case 2:
+					return "DirectX 12 only";
+				case 3:
+					return "Not supported";
+			}
+			return r_rtShadows.GetBool() ? "#str_swf_enabled" : "#str_swf_disabled";
+		}
+		case SYSTEM_FIELD_RT_SHADOW_SOFTNESS:
+		{
+			const int radius = idMath::Ftoi( r_rtShadowsLightRadius.GetFloat() );
+			if( radius <= 0 )
+			{
+				return "Hard";
+			}
+			if( radius <= 2 )
+			{
+				return "Slight";
+			}
+			if( radius <= 4 )
+			{
+				return "Soft";
+			}
+			return "Very Soft";
+		}
+		case SYSTEM_FIELD_VOLUMETRIC_FOG:
+		{
+			static const char* levels[] = { "#str_swf_disabled", "Light", "Medium", "Heavy" };
+			return levels[ R_VolumetricFogMenuLevel() ];
+		}
 		case SYSTEM_FIELD_RENDERMODE:
 		{
 			static const int numValues = 10;
@@ -932,6 +1100,13 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 	}
 
 	if( originalCRTPostFX != r_useCRTPostFX.GetInteger() )
+	{
+		return true;
+	}
+
+	if( originalUseDLSS != r_useDLSS.GetInteger() || originalDLSSMode != r_dlssMode.GetInteger() ||
+			originalRTShadows != r_rtShadows.GetInteger() || originalRTShadowSoftness != r_rtShadowsLightRadius.GetFloat() ||
+			originalVolumetricFog != r_volumetricFog.GetInteger() || originalVolumetricFogDensity != r_volumetricFogDensity.GetFloat() )
 	{
 		return true;
 	}

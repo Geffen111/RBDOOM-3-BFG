@@ -206,6 +206,7 @@ void idRenderBackend::Init()
 	viewUpscaledToWindow = false;
 	rtScene = nullptr;
 	rtShadowsActive = false;
+	volumetricFogPass = nullptr;
 
 	// Maximum resolution of one tile within tiled shadow map. Resolution must be power of two and
 	// square, since quad-tree for managing tiles will not work correctly otherwise. Furthermore
@@ -290,6 +291,12 @@ void idRenderBackend::Shutdown()
 	{
 		delete rtScene;
 		rtScene = nullptr;
+	}
+
+	if( volumetricFogPass )
+	{
+		delete volumetricFogPass;
+		volumetricFogPass = nullptr;
 	}
 
 	// Delete all renderpass resources
@@ -2188,6 +2195,12 @@ void idRenderBackend::GL_StartFrame()
 	{
 		rtScene = new RayTracingScene();
 		rtScene->Init( deviceManager->GetDevice() );
+	}
+
+	if( !volumetricFogPass )
+	{
+		volumetricFogPass = new VolumetricFogPass();
+		volumetricFogPass->Init( deviceManager->GetDevice(), &commonPasses, &bindingCache );
 	}
 }
 
