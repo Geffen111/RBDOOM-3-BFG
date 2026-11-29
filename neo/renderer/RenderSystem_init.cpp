@@ -457,6 +457,21 @@ int R_DLSSMenuState()
 	return 0;
 }
 
+int R_DLSSRRMenuState()
+{
+	const int dlssState = R_DLSSMenuState();
+	if( dlssState != 0 )
+	{
+		return dlssState;
+	}
+	DLSSPass* dlss = backEnd.GetDLSSPass();
+	if( dlss != nullptr && dlss->IsAvailable() && !dlss->IsRayReconstructionAvailable() )
+	{
+		return 3;	// no nvngx_dlssd.dll, driver too old, or RR switched itself off
+	}
+	return 0;
+}
+
 int R_RTShadowsMenuState()
 {
 	if( idStr::Icmp( r_graphicsAPI.GetString(), "dx12" ) != 0 )

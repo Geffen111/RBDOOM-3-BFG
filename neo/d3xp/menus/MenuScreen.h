@@ -1371,6 +1371,7 @@ public:
 			SYSTEM_FIELD_VSYNC,
 			SYSTEM_FIELD_ANTIALIASING,
 			SYSTEM_FIELD_DLSS,				// fork: NVIDIA DLSS mode
+			SYSTEM_FIELD_DLSS_RR,			// fork: DLSS Ray Reconstruction
 			SYSTEM_FIELD_RT_SHADOWS,		// fork: ray traced shadows
 			SYSTEM_FIELD_RT_SHADOW_SOFTNESS,
 			SYSTEM_FIELD_VOLUMETRIC_FOG,	// fork: lit volumetric fog
@@ -1425,6 +1426,7 @@ public:
 		// RB end
 		int originalUseDLSS;
 		int originalDLSSMode;
+		int originalDLSSRR;
 		int originalRTShadows;
 		float originalRTShadowSoftness;
 		int originalVolumetricFog;

@@ -44,6 +44,7 @@ extern idCVar r_useSSR;
 // fork: DLSS and ray traced shadows
 extern idCVar r_useDLSS;
 extern idCVar r_dlssMode;
+extern idCVar r_dlssRR;
 extern idCVar r_rtShadows;
 extern idCVar r_rtShadowsLightRadius;
 extern idCVar r_volumetricFog;
@@ -52,6 +53,7 @@ extern idCVar r_parallaxOcclusion;
 extern idCVar r_parallaxDerivedScale;
 extern idCVar r_graphicsAPI;
 int R_DLSSMenuState();
+int R_DLSSRRMenuState();
 int R_RTShadowsMenuState();
 
 // the menu's volumetric fog setting: 0 off, then light, medium and heavy by density
@@ -159,6 +161,14 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler* data )
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_DLSS );
 	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
 	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_DLSS );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Ray Reconstruction" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_DLSS_RR );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_DLSS_RR );
 	options->AddChild( control );
 
 	control = new( TAG_SWF ) idMenuWidget_ControlButton();
@@ -528,6 +538,7 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData
 	// RB end
 	originalUseDLSS = r_useDLSS.GetInteger();
 	originalDLSSMode = r_dlssMode.GetInteger();
+	originalDLSSRR = r_dlssRR.GetInteger();
 	originalRTShadows = r_rtShadows.GetInteger();
 	originalRTShadowSoftness = r_rtShadowsLightRadius.GetFloat();
 	originalVolumetricFog = r_volumetricFog.GetInteger();
@@ -720,6 +731,18 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 				// DLSS takes the place of the TAA resolve
 				r_antiAliasing.SetInteger( ANTI_ALIASING_TAA );
 			}
+			break;
+		}
+		case SYSTEM_FIELD_DLSS_RR:
+		{
+			// Ray Reconstruction replaces DLSS super resolution / DLAA, so it needs DLSS on
+			if( R_DLSSRRMenuState() != 0 || !r_useDLSS.GetBool() )
+			{
+				break;
+			}
+			static const int numValues = 2;
+			static const int values[numValues] = { 0, 1 };
+			r_dlssRR.SetInteger( AdjustOption( r_dlssRR.GetInteger(), values, numValues, adjustAmount ) );
 			break;
 		}
 		case SYSTEM_FIELD_RT_SHADOWS:
@@ -969,6 +992,23 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 			static const char* modes[] = { "DLAA", "Quality", "Balanced", "Performance", "Ultra Performance" };
 			return modes[ idMath::ClampInt( 0, 4, r_dlssMode.GetInteger() ) ];
 		}
+		case SYSTEM_FIELD_DLSS_RR:
+		{
+			switch( R_DLSSRRMenuState() )
+			{
+				case 1:
+					return "Not in this build";
+				case 2:
+					return "DirectX 12 only";
+				case 3:
+					return "Not available";
+			}
+			if( !r_useDLSS.GetBool() )
+			{
+				return "Needs DLSS";
+			}
+			return r_dlssRR.GetBool() ? "#str_swf_enabled" : "#str_swf_disabled";
+		}
 		case SYSTEM_FIELD_RT_SHADOWS:
 		{
 			switch( R_RTShadowsMenuState() )
@@ -1146,7 +1186,7 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 		return true;
 	}
 
-	if( originalUseDLSS != r_useDLSS.GetInteger() || originalDLSSMode != r_dlssMode.GetInteger() ||
+	if( originalUseDLSS != r_useDLSS.GetInteger() || originalDLSSMode != r_dlssMode.GetInteger() || originalDLSSRR != r_dlssRR.GetInteger() ||
 			originalRTShadows != r_rtShadows.GetInteger() || originalRTShadowSoftness != r_rtShadowsLightRadius.GetFloat() ||
 			originalVolumetricFog != r_volumetricFog.GetInteger() || originalVolumetricFogDensity != r_volumetricFogDensity.GetFloat() ||
 			originalParallax != r_parallaxOcclusion.GetInteger() || originalParallaxScale != r_parallaxDerivedScale.GetFloat() )

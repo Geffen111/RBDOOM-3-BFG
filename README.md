@@ -13,11 +13,11 @@ The upstream readme follows unchanged after this section.
 | Per-object motion vectors | Done. Tested on DX12 and Vulkan. |
 | DLAA through NVIDIA NGX | Working on DX12, in builds made with your own DLSS SDK. Vulkan not yet. |
 | DLSS super resolution | Working on DX12 (Quality, Balanced, Performance, Ultra Performance). Vulkan not yet. |
-| DLSS Ray Reconstruction | Working on DX12 in every DLSS mode, denoising soft ray-traced shadows. Not in the settings menu yet. Vulkan not yet. |
+| DLSS Ray Reconstruction | Working on DX12 in every DLSS mode, denoising soft ray-traced shadows. Vulkan not yet. |
 | Ray-traced shadows | Working on DX12 for the world, movers and skinned characters. Alpha-tested static surfaces (grates) still use shadow maps. |
 | Volumetric lighting and fog | Working on DX12. Vulkan compiled but not yet tested. |
 | Parallax occlusion mapping | Working on DX12, with height maps derived from normal maps. Vulkan compiled but not yet tested. |
-| Settings menu | DLSS, ray-traced shadows, shadow softness and volumetric fog are in System Options. |
+| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, volumetric fog and parallax mapping are in System Options. |
 | Ray-traced reflections | Planned |
 
 ## Per-object motion vectors (2026-11-29)
@@ -158,9 +158,10 @@ Cost at 3840x2160, same corridor, averages of two runs of 290 frames each:
 
 RR costs about 2 ms more than DLSS in Quality mode at 4K, in line with NVIDIA's published figures. The extra geometry buffer targets and the soft shadow rays cost almost nothing.
 
+System Options has a Ray Reconstruction row under NVIDIA DLSS. It shows "Needs DLSS" while DLSS is off, and why when RR is not available.
+
 Not done yet:
 
-- A settings menu row.
 - The optional colour-before-transparency guide, for particle ghosting.
 - Vulkan.
 - A GPL-clean denoiser for builds without the NVIDIA SDK.
