@@ -152,6 +152,15 @@ public:
 	const function_t*		GetScriptFunction( const char* funcname );
 	void					SetState( const function_t* newState );
 	void					SetState( const char* statename );
+	// a subclass may hold a state instead of entering it, leaving the script stopped until it lets go
+	virtual bool			HoldScriptState( const function_t* newState )
+	{
+		return false;
+	}
+	virtual bool			ScriptStateHeld() const
+	{
+		return false;
+	}
 
 	// vision testing
 	void					SetEyeHeight( float height );

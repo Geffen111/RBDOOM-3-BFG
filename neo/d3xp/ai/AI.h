@@ -289,6 +289,20 @@ public:
 
 	void					TouchedByFlashlight( idActor* flashlight_owner );
 
+	// persistent corpses (g_corpses): a dead monster is held just before its stock state_Dead,
+	// which burns it away and removes it, until the corpse cap lets it go
+	virtual bool			HoldScriptState( const function_t* newState );
+	virtual bool			ScriptStateHeld() const
+	{
+		return corpseHeld;
+	}
+	bool					IsHeldCorpse() const
+	{
+		return corpseHeld;
+	}
+	int						CorpseTime() const;
+	void					ReleaseCorpse();
+
 	// Outputs a list of all monsters to the console.
 	static void				List_f( const idCmdArgs& args );
 
@@ -430,6 +444,8 @@ protected:
 	idHashTable<funcEmitter_t> funcEmitters;
 
 	idEntityPtr<idHarvestable>	harvestEnt;
+
+	bool					corpseHeld;			// not saved: the "rb_corpseTime" spawnArg, which is, carries it
 
 	// script variables
 	idScriptBool			AI_TALK;

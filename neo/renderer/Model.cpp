@@ -78,6 +78,7 @@ idRenderModelStatic::idRenderModelStatic()
 	numInvertedJoints = 0;
 	jointsInverted = NULL;
 	jointsInvertedBuffer = 0;
+	jointsHash = 0;
 	jointsInvertedLast = NULL;
 	jointsInvertedPrev = NULL;
 	numMotionJoints = 0;

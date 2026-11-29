@@ -135,10 +135,15 @@ private:
 		nvrhi::rt::AccelStructHandle	blas;
 		int								numVerts = 0;
 		int								numIndexes = 0;
+		uint64_t						geometryKey = 0;	// the vertex cache handles it was built from
+		uint64_t						jointsHash = 0;		// the joints it was last skinned with
+		bool							refitted = false;	// last updated by a refit: rebuilt in full once the joints settle
+		int								lastUsed = 0;
 	};
-	// keyed by the mesh's vertex cache handle; one BLAS per entity drawing that mesh this view
-	std::unordered_map<uint64_t, std::vector<SkinnedBLAS>>	skinnedPool;
-	std::unordered_map<uint64_t, int>						skinnedPoolUsed;
+	// one per entity and noselfshadow split, keyed by entityIndex * 2 + split; kept while the
+	// entity's joints do not change, so a corpse at rest costs no skinning and no BLAS update
+	std::unordered_map<uint64_t, SkinnedBLAS>	skinnedBLAS;
+	int											skinnedUpdate = 0;
 	std::unordered_map<const viewEntity_t*, uint32_t>		entityIds;
 
 	nvrhi::ShaderHandle						skinningShader;
@@ -155,6 +160,9 @@ public:
 	int										skinnedSeen = 0;
 	int										skinnedRejectedEntity = 0;
 	int										skinnedRejectedMaterial = 0;
+	int										skinnedKept = 0;		// BLASes reused as they were
+	int										skinnedRefit = 0;		// skinned and refitted
+	int										skinnedBuilt = 0;		// skinned and built in full
 
 	nvrhi::IDevice*			device = nullptr;
 	bool					supported = false;

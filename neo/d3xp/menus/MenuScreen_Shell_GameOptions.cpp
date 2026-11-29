@@ -31,6 +31,9 @@ If you have questions concerning this license or the applicable additional terms
 
 const static int NUM_GAME_OPTIONS_OPTIONS = 8;
 
+// g_corpses steps in the menu: burn away as in the original game, or keep that many bodies
+static const int corpseSteps[] = { 0, 8, 16, 32, 64 };
+
 const float MIN_FOV = 80.0f;
 const float MAX_FOV = 100.0f;
 
@@ -53,7 +56,7 @@ void idMenuScreen_Shell_GameOptions::Initialize( idMenuHandler* data )
 
 	SetSpritePath( "menuGameOptions" );
 
-	options = new( TAG_SWF ) idMenuWidget_DynamicList();
+	options = new( TAG_SWF ) idMenuWidget_SystemOptionsList(); // fork: scrolls, for more options than the SWF has rows
 	options->SetNumVisibleOptions( NUM_GAME_OPTIONS_OPTIONS );
 	options->SetSpritePath( GetSpritePath(), "info", "options" );
 	options->SetWrappingAllowed( true );
@@ -130,6 +133,14 @@ void idMenuScreen_Shell_GameOptions::Initialize( idMenuHandler* data )
 	control->SetOptionType( OPTION_SLIDER_TOGGLE );
 	control->SetLabel( "Muzzle Flashes" );
 	control->SetDataSource( &systemData, idMenuDataSource_GameSettings::GAME_FIELD_MUZZLE_FLASHES );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_PRESS_FOCUSED, options->GetChildren().Num() );
+	options->AddChild( control );
+
+	control = new( TAG_SWF )idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Corpses (SP)" );
+	control->SetDataSource( &systemData, idMenuDataSource_GameSettings::GAME_FIELD_CORPSES );
 	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
 	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_PRESS_FOCUSED, options->GetChildren().Num() );
 	options->AddChild( control );
@@ -303,6 +314,7 @@ extern idCVar in_alwaysRun;
 extern idCVar g_checkpoints;
 extern idCVar ng_classicFlashlight;
 extern idCVar g_muzzleFlash;
+extern idCVar g_corpses;
 
 /*
 ========================
@@ -330,6 +342,7 @@ void idMenuScreen_Shell_GameOptions::idMenuDataSource_GameSettings::LoadData()
 	fields[ GAME_FIELD_ALWAYS_SPRINT ].SetBool( in_alwaysRun.GetBool() );
 	fields[ GAME_FIELD_CLASSIC_FLASHLIGHT ].SetBool( ng_classicFlashlight.GetBool() );
 	fields[ GAME_FIELD_MUZZLE_FLASHES ].SetBool( g_muzzleFlash.GetBool() );
+	fields[ GAME_FIELD_CORPSES ].SetInteger( g_corpses.GetInteger() );
 	originalFields = fields;
 }
 
@@ -351,6 +364,7 @@ void idMenuScreen_Shell_GameOptions::idMenuDataSource_GameSettings::CommitData()
 	in_alwaysRun.SetBool( fields[ GAME_FIELD_ALWAYS_SPRINT ].ToBool() );
 	ng_classicFlashlight.SetBool( fields[ GAME_FIELD_CLASSIC_FLASHLIGHT ].ToBool() );
 	g_muzzleFlash.SetBool( fields[ GAME_FIELD_MUZZLE_FLASHES ].ToBool() );
+	g_corpses.SetInteger( fields[ GAME_FIELD_CORPSES ].ToInteger() );
 
 	cvarSystem->SetModifiedFlags( CVAR_ARCHIVE );
 
@@ -369,10 +383,38 @@ void idMenuScreen_Shell_GameOptions::idMenuDataSource_GameSettings::AdjustField(
 	{
 		fields[ fieldIndex ].SetInteger( idMath::ClampInt( MIN_FOV, MAX_FOV, fields[ fieldIndex ].ToInteger() + adjustAmount * 5 ) );
 	}
+	else if( fieldIndex == GAME_FIELD_CORPSES )
+	{
+		// step from the nearest preset below a value set from the console, wrapping round
+		const int numSteps = sizeof( corpseSteps ) / sizeof( corpseSteps[ 0 ] );
+		const int value = fields[ fieldIndex ].ToInteger();
+		int step = 0;
+		while( step + 1 < numSteps && corpseSteps[ step + 1 ] <= value )
+		{
+			step++;
+		}
+		step = ( step + ( adjustAmount < 0 ? numSteps - 1 : 1 ) ) % numSteps;
+		fields[ fieldIndex ].SetInteger( corpseSteps[ step ] );
+	}
 	else
 	{
 		fields[ fieldIndex ].SetBool( !fields[ fieldIndex ].ToBool() );
 	}
+}
+
+/*
+========================
+idMenuScreen_Shell_GameOptions::idMenuDataSource_GameSettings::GetField
+========================
+*/
+idSWFScriptVar idMenuScreen_Shell_GameOptions::idMenuDataSource_GameSettings::GetField( const int fieldIndex ) const
+{
+	if( fieldIndex == GAME_FIELD_CORPSES )
+	{
+		const int count = fields[ fieldIndex ].ToInteger();
+		return count > 0 ? va( "Keep %d", count ) : "Burn Away";
+	}
+	return fields[ fieldIndex ];
 }
 
 /*
@@ -419,6 +461,11 @@ bool idMenuScreen_Shell_GameOptions::idMenuDataSource_GameSettings::IsDataChange
 	}
 
 	if( fields[ GAME_FIELD_MUZZLE_FLASHES ].ToBool() != originalFields[ GAME_FIELD_MUZZLE_FLASHES ].ToBool() )
+	{
+		return true;
+	}
+
+	if( fields[ GAME_FIELD_CORPSES ].ToInteger() != originalFields[ GAME_FIELD_CORPSES ].ToInteger() )
 	{
 		return true;
 	}

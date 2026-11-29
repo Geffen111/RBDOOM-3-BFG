@@ -145,6 +145,7 @@ public:
 	int							numInvertedJoints;
 	idJointMat* 				jointsInverted;
 	vertCacheHandle_t			jointsInvertedBuffer;
+	uint64						jointsHash;				// of jointsInverted, set with jointsInvertedBuffer each frame
 
 	// per-object motion vectors: the inverted joints of the previous frame for the velocity pass,
 	// advanced once per tr.frameCount in R_SetupDrawSurfJoints (the cached dynamic model is per entity)

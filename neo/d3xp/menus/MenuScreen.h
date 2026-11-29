@@ -1021,6 +1021,7 @@ public:
 			GAME_FIELD_ALWAYS_SPRINT,
 			GAME_FIELD_CLASSIC_FLASHLIGHT,
 			GAME_FIELD_MUZZLE_FLASHES,
+			GAME_FIELD_CORPSES,
 			MAX_GAME_FIELDS
 		};
 
@@ -1036,10 +1037,7 @@ public:
 		virtual bool				IsDataChanged() const;
 
 		// retrieves a particular field for reading or updating
-		virtual idSWFScriptVar		GetField( const int fieldIndex ) const
-		{
-			return fields[ fieldIndex ];
-		}
+		virtual idSWFScriptVar		GetField( const int fieldIndex ) const;
 
 		virtual void				AdjustField( const int fieldIndex, const int adjustAmount );
 

@@ -1506,6 +1506,12 @@ void idActor::SetState( const function_t* newState )
 
 	state = newState;
 	idealState = state;
+
+	if( HoldScriptState( newState ) )
+	{
+		return;
+	}
+
 	scriptThread->CallFunction( this, state, true );
 }
 
@@ -1531,6 +1537,11 @@ void idActor::UpdateScript()
 {
 	int	i;
 
+	if( ScriptStateHeld() )
+	{
+		return;
+	}
+
 	if( ai_debugScript.GetInteger() == entityNumber )
 	{
 		scriptThread->EnableDebugInfo();
@@ -1547,6 +1558,10 @@ void idActor::UpdateScript()
 		if( idealState != state )
 		{
 			SetState( idealState );
+			if( ScriptStateHeld() )
+			{
+				break;
+			}
 		}
 
 		// don't call script until it's done waiting

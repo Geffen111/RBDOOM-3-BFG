@@ -365,6 +365,7 @@ idAI::idAI()
 
 	spawnClearMoveables	= false;
 	harvestEnt			= NULL;
+	corpseHeld			= false;
 
 	num_cinematics		= 0;
 	current_cinematic	= 0;
@@ -775,6 +776,99 @@ void idAI::Restore( idRestoreGame* savefile )
 	//	harvestEnt.GetEntity()->SetParent(this);
 	//}
 
+	// the game rebuilds its list of kept corpses from this once every entity is restored
+	corpseHeld = AI_DEAD && spawnArgs.FindKey( "rb_corpseTime" ) != NULL;
+}
+
+/*
+=====================
+idAI::HoldScriptState
+
+Keeps a ragdolled monster from entering the stock monster_base::state_Dead, which waits a few
+seconds, burns the body away and removes it. Monsters with their own state_Dead, a resurrecting
+archvile minion, a soul harvest or a death model (the lost soul) are left to the stock script.
+=====================
+*/
+bool idAI::HoldScriptState( const function_t* newState )
+{
+	if( corpseHeld )
+	{
+		if( newState->def && idStr::Cmp( newState->def->Name(), "state_Dead" ) == 0 )
+		{
+			return true;
+		}
+
+		// something else took over the script: let the corpse go and follow it
+		corpseHeld = false;
+		spawnArgs.Delete( "rb_corpseTime" );
+		return false;
+	}
+
+	if( g_corpses.GetInteger() <= 0 || !AI_DEAD || IsHidden() || !newState->def || spawnArgs.GetBool( "rb_corpseReleased" ) )
+	{
+		return false;
+	}
+
+	if( idStr::Cmp( newState->def->GlobalName(), "monster_base::state_Dead" ) != 0 )
+	{
+		return false;
+	}
+
+	if( !af.IsActive() || spawnArgs.GetBool( "harvest_on_death" ) || spawnArgs.FindKey( "model_death" ) )
+	{
+		return false;
+	}
+
+	const byte* resurrect = scriptObject.GetVariable( "resurrect", ev_boolean );
+	if( resurrect && *reinterpret_cast<const int*>( resurrect ) != 0 )
+	{
+		return false;
+	}
+
+	corpseHeld = true;
+	spawnArgs.SetInt( "rb_corpseTime", gameLocal.time );
+	gameLocal.AddCorpse( this );
+	return true;
+}
+
+/*
+=====================
+idAI::CorpseTime
+=====================
+*/
+int idAI::CorpseTime() const
+{
+	return spawnArgs.GetInt( "rb_corpseTime" );
+}
+
+/*
+=====================
+idAI::ReleaseCorpse
+
+Lets a held corpse run the stock state_Dead: it burns away and is removed. One out of the player's
+sight is removed at once, since a dormant monster would not run its script until seen again.
+=====================
+*/
+void idAI::ReleaseCorpse()
+{
+	if( !corpseHeld )
+	{
+		return;
+	}
+
+	corpseHeld = false;
+	spawnArgs.Delete( "rb_corpseTime" );
+	spawnArgs.SetBool( "rb_corpseReleased", true );
+
+	if( fl.isDormant )
+	{
+		PostEventMS( &EV_Remove, 0 );
+		return;
+	}
+
+	// enter the state afresh on the next think
+	idealState = GetScriptFunction( "state_Dead" );
+	state = NULL;
 }
 
 /*

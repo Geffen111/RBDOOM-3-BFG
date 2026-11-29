@@ -41,6 +41,7 @@ extern idCVar	g_skill;
 extern idCVar	g_gravity;
 extern idCVar	g_skipFX;
 extern idCVar	g_bloodEffects;
+extern idCVar	g_corpses;
 extern idCVar	g_projectileLights;
 extern idCVar	g_muzzleFlash;
 

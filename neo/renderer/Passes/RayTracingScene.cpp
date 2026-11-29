@@ -99,14 +99,14 @@ bool RayTracingScene::Init( nvrhi::IDevice* _device )
 
 void RayTracingScene::Clear()
 {
-	if( device && ( !blasCache.empty() || !skinnedPool.empty() ) )
+	if( device && ( !blasCache.empty() || !skinnedBLAS.empty() ) )
 	{
 		device->waitForIdle();
 	}
 	blasCache.clear();
 	blasTriangles = 0;
 	numInstances = 0;
-	skinnedPool.clear();
+	skinnedBLAS.clear();
 	skinningSets.clear();
 	numSkinned = 0;
 }
@@ -159,6 +159,7 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 {
 	numSkinned = 0;
 	skinnedSeen = skinnedRejectedEntity = skinnedRejectedMaterial = 0;
+	skinnedKept = skinnedRefit = skinnedBuilt = 0;
 	if( !InitSkinning() )
 	{
 		return;
@@ -248,22 +249,111 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 		skinningSets.clear();
 	}
 
-	skinnedPoolUsed.clear();
+	skinnedUpdate++;
 
-	// pass 1: skin everything into disjoint ranges of the scratch buffer, with no barriers in between
-	struct PendingBuild
+	// each entity's surfaces go into one BLAS, or two when some are noselfshadow (that is per
+	// instance). Decide for each what this view does with it: keep it as it is when the joints
+	// have not changed since it was built, refit it when they have, build it in full when it is
+	// new or when the joints have just settled after refits (a refitted BVH loosens as the mesh moves)
+	enum skinnedAction_t { SKINNED_KEEP, SKINNED_REFIT, SKINNED_BUILD };
+	struct SkinnedGroup
 	{
-		const drawSurf_t*				surf;
-		nvrhi::rt::GeometryDesc			geometry;
+		int					first;			// surfs[ first .. last ), the surfaces with this split among them
+		int					last;
+		bool				noSelfShadow;
+		uint64_t			key;			// into skinnedBLAS
+		uint64_t			geometryKey;
+		uint64_t			jointsHash;
+		int					numVerts;
+		int					numIndexes;
+		skinnedAction_t		action;
 	};
-	idList<PendingBuild> builds;
+	idList<SkinnedGroup> groups;
+	idList<int> surfGroup;
+	surfGroup.SetNum( surfs.Num() );
+
+	const bool cacheSkinned = r_rtShadowsSkinnedCache.GetBool();
+	for( int first = 0; first < surfs.Num(); )
+	{
+		const viewEntity_t* space = surfs[ first ].surf->space;
+		int last = first + 1;
+		while( last < surfs.Num() && surfs[ last ].surf->space == space )
+		{
+			last++;
+		}
+
+		for( int split = 0; split < 2; split++ )
+		{
+			SkinnedGroup g = {};
+			g.first = first;
+			g.last = last;
+			g.noSelfShadow = ( split == 1 );
+			g.key = ( uint64_t( uint32_t( space->entityIndex ) ) << 1 ) | uint64_t( split );
+			g.jointsHash = 0xcbf29ce484222325ull;
+			bool any = false;
+			for( int i = first; i < last; i++ )
+			{
+				const drawSurf_t* surf = surfs[ i ].surf;
+				const bool noSelf = surf->material->TestMaterialFlag( MF_NOSELFSHADOW ) && r_rtShadowsNoSelfShadow.GetBool();
+				if( noSelf != g.noSelfShadow )
+				{
+					continue;
+				}
+				any = true;
+				surfGroup[ i ] = groups.Num();
+				g.geometryKey = g.geometryKey * 1099511628211ull + surf->ambientCache;
+				g.jointsHash = ( g.jointsHash ^ surf->jointsHash ) * 1099511628211ull;
+				g.numVerts += surfs[ i ].numVerts;
+				g.numIndexes += surf->numIndexes;
+			}
+			if( !any )
+			{
+				continue;
+			}
+
+			auto it = skinnedBLAS.find( g.key );
+			const bool sameGeometry = it != skinnedBLAS.end() && it->second.blas && it->second.geometryKey == g.geometryKey &&
+									  it->second.numVerts == g.numVerts && it->second.numIndexes == g.numIndexes;
+			if( !sameGeometry )
+			{
+				g.action = SKINNED_BUILD;
+			}
+			else if( it->second.jointsHash != g.jointsHash || !cacheSkinned )
+			{
+				g.action = SKINNED_REFIT;
+			}
+			else if( it->second.refitted )
+			{
+				g.action = SKINNED_BUILD;
+			}
+			else
+			{
+				g.action = SKINNED_KEEP;
+			}
+			groups.Append( g );
+		}
+
+		first = last;
+	}
+
+	// pass 1: skin what is to be built or refitted into disjoint ranges of the scratch buffer, with no barriers in between
+	idList<nvrhi::rt::GeometryDesc> geometry;
+	idList<bool> skinned;
+	geometry.SetNum( surfs.Num() );
+	skinned.SetNum( surfs.Num() );
 	size_t outputOffset = 0;
 
 	commandList->setEnableUavBarriersForBuffer( skinnedPositions, false );
 
-	for( const SkinnedSurf& s : surfs )
+	for( int i = 0; i < surfs.Num(); i++ )
 	{
+		const SkinnedSurf& s = surfs[ i ];
 		const drawSurf_t* surf = s.surf;
+		skinned[ i ] = false;
+		if( groups[ surfGroup[ i ] ].action == SKINNED_KEEP )
+		{
+			continue;
+		}
 
 		idVertexBuffer vertexBuffer;
 		idIndexBuffer indexBuffer;
@@ -304,11 +394,11 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 		commandList->setPushConstants( constants, sizeof( constants ) );
 		commandList->dispatch( ( s.numVerts + 63 ) / 64 );
 
-		PendingBuild build;
-		build.surf = surf;
-		build.geometry.geometryType = nvrhi::rt::GeometryType::Triangles;
-		build.geometry.flags = nvrhi::rt::GeometryFlags::Opaque;
-		auto& triangles = build.geometry.geometryData.triangles;
+		nvrhi::rt::GeometryDesc& desc = geometry[ i ];
+		desc = nvrhi::rt::GeometryDesc();
+		desc.geometryType = nvrhi::rt::GeometryType::Triangles;
+		desc.flags = nvrhi::rt::GeometryFlags::Opaque;
+		auto& triangles = desc.geometryData.triangles;
 		triangles.vertexBuffer = skinnedPositions;
 		triangles.vertexOffset = outputOffset;
 		triangles.vertexFormat = nvrhi::Format::RGB32_FLOAT;
@@ -318,63 +408,51 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 		triangles.indexOffset = indexBuffer.GetOffset();
 		triangles.indexFormat = ( sizeof( triIndex_t ) == 2 ) ? nvrhi::Format::R16_UINT : nvrhi::Format::R32_UINT;
 		triangles.indexCount = surf->numIndexes;
-		builds.Append( build );
+		skinned[ i ] = true;
 
 		outputOffset += ALIGN( s.numVerts * 12, 256 );
 	}
 
 	commandList->setEnableUavBarriersForBuffer( skinnedPositions, true );
 
-	// pass 2: one BLAS per entity holding all its skinned surfaces, refitted every frame after
-	// the first full build (the topology of a skinned mesh never changes)
-	for( int first = 0; first < builds.Num(); )
+	// pass 2: build, refit or keep each BLAS, and add its instance
+	const nvrhi::rt::AccelStructBuildFlags createFlags = nvrhi::rt::AccelStructBuildFlags::PreferFastBuild | nvrhi::rt::AccelStructBuildFlags::AllowUpdate;
+	for( int gi = 0; gi < groups.Num(); gi++ )
 	{
-		const viewEntity_t* space = builds[ first ].surf->space;
-		int last = first + 1;
-		while( last < builds.Num() && builds[ last ].surf->space == space )
-		{
-			last++;
-		}
+		const SkinnedGroup& g = groups[ gi ];
+		SkinnedBLAS& entry = skinnedBLAS[ g.key ];
+		entry.lastUsed = skinnedUpdate;
 
-		// noselfshadow is per instance, so an entity's noselfshadow and other surfaces get separate BLASes
-		for( int pass = 0; pass < 2; pass++ )
+		if( g.action == SKINNED_KEEP )
 		{
-			const bool noSelfShadowPass = ( pass == 1 );
+			skinnedKept++;
+		}
+		else
+		{
 			std::vector<nvrhi::rt::GeometryDesc> geometries;
-			uint64_t key = 0;
-			for( int i = first; i < last; i++ )
+			bool complete = true;
+			for( int i = g.first; i < g.last; i++ )
 			{
-				const bool noSelf = builds[ i ].surf->material->TestMaterialFlag( MF_NOSELFSHADOW ) && r_rtShadowsNoSelfShadow.GetBool();
-				if( noSelf != noSelfShadowPass )
+				if( surfGroup[ i ] != gi )
 				{
 					continue;
 				}
-				geometries.push_back( builds[ i ].geometry );
-				key = key * 1099511628211ull + builds[ i ].surf->ambientCache;
+				if( !skinned[ i ] )
+				{
+					complete = false;
+					break;
+				}
+				geometries.push_back( geometry[ i ] );
 			}
-			if( geometries.empty() )
+			if( !complete )
 			{
+				// a buffer was missing: drop the entry so the next view builds it afresh
+				skinnedBLAS.erase( g.key );
 				continue;
 			}
 
-			int numVerts = 0, numIndexes = 0;
-			for( const auto& g : geometries )
-			{
-				numVerts += int( g.geometryData.triangles.vertexCount );
-				numIndexes += int( g.geometryData.triangles.indexCount );
-			}
-
-			std::vector<SkinnedBLAS>& pool = skinnedPool[ key ];
-			int& used = skinnedPoolUsed[ key ];
-			if( used >= int( pool.size() ) )
-			{
-				pool.emplace_back();
-			}
-			SkinnedBLAS& entry = pool[ used++ ];
-
-			const nvrhi::rt::AccelStructBuildFlags createFlags = nvrhi::rt::AccelStructBuildFlags::PreferFastBuild | nvrhi::rt::AccelStructBuildFlags::AllowUpdate;
-			bool refit = true;
-			if( !entry.blas || entry.numVerts != numVerts || entry.numIndexes != numIndexes )
+			bool refit = ( g.action == SKINNED_REFIT );
+			if( !entry.blas || entry.numVerts != g.numVerts || entry.numIndexes != g.numIndexes )
 			{
 				nvrhi::rt::AccelStructDesc blasDesc;
 				blasDesc.isTopLevel = false;
@@ -382,41 +460,66 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 				blasDesc.buildFlags = createFlags;
 				blasDesc.debugName = "BLAS skinned";
 				entry.blas = device->createAccelStruct( blasDesc );
-				entry.numVerts = numVerts;
-				entry.numIndexes = numIndexes;
+				entry.numVerts = g.numVerts;
+				entry.numIndexes = g.numIndexes;
 				refit = false;
 			}
 			if( !entry.blas )
 			{
+				skinnedBLAS.erase( g.key );
 				continue;
 			}
 
 			commandList->buildBottomLevelAccelStruct( entry.blas, geometries.data(), geometries.size(),
 					refit ? ( createFlags | nvrhi::rt::AccelStructBuildFlags::PerformUpdate ) : createFlags );
 
-			nvrhi::rt::InstanceDesc instance;
-			const float* m = space->modelMatrix;
-			for( int r = 0; r < 3; r++ )
+			entry.geometryKey = g.geometryKey;
+			entry.jointsHash = g.jointsHash;
+			entry.refitted = refit;
+			if( refit )
 			{
-				instance.transform[ r * 4 + 0 ] = m[ 0 * 4 + r ];
-				instance.transform[ r * 4 + 1 ] = m[ 1 * 4 + r ];
-				instance.transform[ r * 4 + 2 ] = m[ 2 * 4 + r ];
-				instance.transform[ r * 4 + 3 ] = m[ 3 * 4 + r ];
+				skinnedRefit++;
 			}
-			instance.instanceID = GetEntityId( space );
-			instance.instanceMask = 1;
-			instance.flags = nvrhi::rt::InstanceFlags::TriangleCullDisable;
-			if( noSelfShadowPass )
+			else
 			{
-				// non-opaque, so the shadow ray gets to skip it when it lights this entity
-				instance.flags = instance.flags | nvrhi::rt::InstanceFlags::ForceNonOpaque;
+				skinnedBuilt++;
 			}
-			instance.bottomLevelAS = entry.blas;
-			instances.push_back( instance );
-			numSkinned++;
 		}
 
-		first = last;
+		const viewEntity_t* space = surfs[ g.first ].surf->space;
+		nvrhi::rt::InstanceDesc instance;
+		const float* m = space->modelMatrix;
+		for( int r = 0; r < 3; r++ )
+		{
+			instance.transform[ r * 4 + 0 ] = m[ 0 * 4 + r ];
+			instance.transform[ r * 4 + 1 ] = m[ 1 * 4 + r ];
+			instance.transform[ r * 4 + 2 ] = m[ 2 * 4 + r ];
+			instance.transform[ r * 4 + 3 ] = m[ 3 * 4 + r ];
+		}
+		instance.instanceID = GetEntityId( space );
+		instance.instanceMask = 1;
+		instance.flags = nvrhi::rt::InstanceFlags::TriangleCullDisable;
+		if( g.noSelfShadow )
+		{
+			// non-opaque, so the shadow ray gets to skip it when it lights this entity
+			instance.flags = instance.flags | nvrhi::rt::InstanceFlags::ForceNonOpaque;
+		}
+		instance.bottomLevelAS = entry.blas;
+		instances.push_back( instance );
+		numSkinned++;
+	}
+
+	// let go of the BLASes of entities not seen for a while
+	for( auto it = skinnedBLAS.begin(); it != skinnedBLAS.end(); )
+	{
+		if( skinnedUpdate - it->second.lastUsed > 600 )
+		{
+			it = skinnedBLAS.erase( it );
+		}
+		else
+		{
+			++it;
+		}
 	}
 }
 

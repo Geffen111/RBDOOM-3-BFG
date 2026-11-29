@@ -375,8 +375,19 @@ void R_SetupDrawSurfJoints( drawSurf_t* drawSurf, const srfTriangles_t* tri, con
 	if( !vertexCache.CacheIsCurrent( model->jointsInvertedBuffer ) )
 	{
 		model->jointsInvertedBuffer = vertexCache.AllocJoint( model->jointsInverted, model->numInvertedJoints, sizeof( idJointMat ), commandList );
+
+		// ray tracing keeps a skinned mesh's BLAS while this stays the same (a corpse at rest, say)
+		const uint32* words = reinterpret_cast<const uint32*>( model->jointsInverted );
+		const int numWords = model->numInvertedJoints * int( sizeof( idJointMat ) / sizeof( uint32 ) );
+		uint64 hash = 0xcbf29ce484222325ull ^ uint64( model->numInvertedJoints );
+		for( int i = 0; i < numWords; i++ )
+		{
+			hash = ( hash ^ words[ i ] ) * 0x100000001b3ull;
+		}
+		model->jointsHash = hash != 0 ? hash : 1;
 	}
 	drawSurf->jointCache = model->jointsInvertedBuffer;
+	drawSurf->jointsHash = model->jointsHash;
 	drawSurf->prevJointCache = R_SetupPrevDrawSurfJoints( model, commandList );
 }
 

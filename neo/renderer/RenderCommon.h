@@ -105,6 +105,7 @@ struct drawSurf_t
 	idScreenRect			scissorRect;		// for scissor clipping, local inside renderView viewport
 	const struct portalArea_s*	area;			// RB: if != NULL then the area provides valid lightgrid
 	bool					softParticle;		// fork: a particle system's surface, which fades out into geometry
+	uint64					jointsHash;			// fork: hash of the joints in jointCache, only set with it
 };
 
 // areas have references to hold all the lights and entities in them
@@ -422,6 +423,7 @@ struct viewEntity_t
 	// static model this entity puts into the ray traced shadow scene, NULL if it casts into the shadow maps only
 	const idRenderModel*	rtShadowModel;
 	bool					rtSkinnedCaster;	// its GPU skinned surfaces go into the ray traced scene, skinned each frame
+	int						entityIndex;		// the entityDef's index, stable while it lives, for the back end
 
 	bool					weaponDepthHack;
 	float					modelDepthHack;
@@ -1332,6 +1334,7 @@ extern idCVar r_rtShadowsLightRadius;
 extern idCVar r_rtShadowsSkipRays;
 extern idCVar r_rtShadowsSkinned;
 extern idCVar r_rtShadowsNoSelfShadow;
+extern idCVar r_rtShadowsSkinnedCache;
 extern idCVar r_dlssMode;
 extern idCVar r_dlssMipBias;
 extern idCVar r_dlssMipBiasOffset;

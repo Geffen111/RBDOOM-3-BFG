@@ -314,6 +314,7 @@ idCVar r_showMotionVectorsScale( "r_showMotionVectorsScale", "16", CVAR_RENDERER
 idCVar r_useDLSS( "r_useDLSS", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "use NVIDIA DLSS instead of the TAA resolve; needs TAA (r_antiAliasing 2), DX12 and a build with USE_NGX" );
 idCVar r_rtShadows( "r_rtShadows", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "ray traced shadows for static and rigid moving opaque geometry (DX12, DXR 1.1 GPU); skinned and alpha tested casters stay in the shadow maps. Needs r_useShadowAtlas 1" );
 idCVar r_rtShadowsSkinned( "r_rtShadowsSkinned", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "ray trace the shadows of GPU skinned meshes (monsters, characters) too; 0 leaves them in the shadow maps" );
+idCVar r_rtShadowsSkinnedCache( "r_rtShadowsSkinnedCache", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "keep a ray traced skinned mesh's BLAS while its joints do not change (corpses, idle characters) instead of skinning and refitting it every frame" );
 idCVar r_rtShadowsNoSelfShadow( "r_rtShadowsNoSelfShadow", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "debug: honour noselfshadow on ray traced skinned meshes (non-opaque instances the shadow ray filters by entity)" );
 idCVar r_rtShadowsSkipRays( "r_rtShadowsSkipRays", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "debug: keep the ray traced casters out of the shadow maps but do not trace, to show what the rays contribute" );
 idCVar r_rtShadowsLightRadius( "r_rtShadowsLightRadius", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NEW, "radius in game units of the sphere ray traced shadow rays aim at: 0 gives hard shadows, larger values soften them (relies on TAA or DLSS to smooth the noise)", 0.0f, 64.0f );
@@ -1823,6 +1824,7 @@ static void R_RTStatus_f( const idCmdArgs& args )
 		common->Printf( "last view         : %d instances (%d skinned), %d static BLAS (%zu triangles) cached\n", scene->GetNumInstances(), scene->GetNumSkinned(), scene->GetNumBLAS(), scene->GetBLASTriangles() );
 		common->Printf( "skinned surfaces  : %d casting, %d kept in shadow maps for the entity, %d for the material\n", scene->skinnedSeen,
 						scene->skinnedRejectedEntity, scene->skinnedRejectedMaterial );
+		common->Printf( "skinned BLASes    : %d kept as they were, %d refitted, %d built\n", scene->skinnedKept, scene->skinnedRefit, scene->skinnedBuilt );
 	}
 	if( r_rtShadows.GetBool() && !r_useShadowAtlas.GetBool() )
 	{

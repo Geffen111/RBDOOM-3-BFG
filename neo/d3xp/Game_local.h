@@ -480,6 +480,11 @@ public:
 	void					AlertAI( idEntity* ent );
 	idActor* 				GetAlertEntity();
 
+	// persistent corpses (g_corpses)
+	void					AddCorpse( idAI* ai );
+	void					UpdateCorpses();
+	void					RebuildCorpses();
+
 	bool					InPlayerPVS( idEntity* ent ) const;
 	bool					InPlayerConnectedArea( idEntity* ent ) const;
 	pvsHandle_t				GetPlayerPVS()
@@ -648,6 +653,8 @@ private:
 
 	idEntityPtr<idActor>	lastAIAlertEntity;
 	int						lastAIAlertTime;
+
+	idList< idEntityPtr<idAI> >	corpses;			// held corpses, oldest first; not saved, rebuilt from the entities
 
 	idDict					spawnArgs;				// spawn args used during entity spawning  FIXME: shouldn't be necessary anymore
 

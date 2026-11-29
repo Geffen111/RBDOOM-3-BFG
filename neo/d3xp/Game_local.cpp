@@ -1641,6 +1641,8 @@ bool idGameLocal::InitFromSaveGame( const char* mapName, idRenderWorld* renderWo
 	// free up any unused animations
 	animationLib.FlushUnusedAnims();
 
+	RebuildCorpses();
+
 	gamestate = GAMESTATE_ACTIVE;
 
 	Printf( "--------------------------------------\n" );
@@ -1695,6 +1697,89 @@ void idGameLocal::MapClear( bool clearClients )
 
 	delete[] locationEntities;
 	locationEntities = NULL;
+
+	corpses.Clear();
+}
+
+/*
+===========
+idGameLocal::AddCorpse
+===========
+*/
+void idGameLocal::AddCorpse( idAI* ai )
+{
+	idEntityPtr<idAI> ptr;
+	ptr = ai;
+	corpses.Append( ptr );
+	DPrintf( "corpse: keeping '%s' (%d kept)\n", ai->GetName(), corpses.Num() );
+	UpdateCorpses();
+}
+
+/*
+===========
+idGameLocal::UpdateCorpses
+
+Drops corpses that are gone, then lets the oldest burn away until no more than g_corpses remain.
+===========
+*/
+void idGameLocal::UpdateCorpses()
+{
+	for( int i = corpses.Num() - 1; i >= 0; i-- )
+	{
+		idAI* ai = corpses[ i ].GetEntity();
+		if( ai == NULL || !ai->IsHeldCorpse() )
+		{
+			corpses.RemoveIndex( i );
+		}
+	}
+
+	const int limit = Max( g_corpses.GetInteger(), 0 );
+	while( corpses.Num() > limit )
+	{
+		idAI* ai = corpses[ 0 ].GetEntity();
+		corpses.RemoveIndex( 0 );
+		DPrintf( "corpse: letting '%s' burn away\n", ai->GetName() );
+		ai->ReleaseCorpse();
+	}
+}
+
+/*
+===========
+idGameLocal::RebuildCorpses
+
+After loading a game: the held corpses, oldest first.
+===========
+*/
+void idGameLocal::RebuildCorpses()
+{
+	corpses.Clear();
+
+	idList<idAI*> held;
+	for( idEntity* ent = spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next() )
+	{
+		if( ent->IsType( idAI::Type ) && static_cast<idAI*>( ent )->IsHeldCorpse() )
+		{
+			held.Append( static_cast<idAI*>( ent ) );
+		}
+	}
+
+	// oldest first; there are few, so an insertion sort will do
+	for( int i = 1; i < held.Num(); i++ )
+	{
+		for( int j = i; j > 0 && held[ j ]->CorpseTime() < held[ j - 1 ]->CorpseTime(); j-- )
+		{
+			idAI* t = held[ j ];
+			held[ j ] = held[ j - 1 ];
+			held[ j - 1 ] = t;
+		}
+	}
+
+	for( int i = 0; i < held.Num(); i++ )
+	{
+		idEntityPtr<idAI> ptr;
+		ptr = held[ i ];
+		corpses.Append( ptr );
+	}
 }
 
 /*
@@ -2728,6 +2813,9 @@ void idGameLocal::RunFrame( idUserCmdMgr& cmdMgr, gameReturn_t& ret )
 
 			// free old smoke particles
 			smokeParticles->FreeSmokes();
+
+			// burn away the oldest kept corpses beyond g_corpses
+			UpdateCorpses();
 
 			// process events on the server
 			ServerProcessEntityNetworkEventQueue();

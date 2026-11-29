@@ -17,8 +17,9 @@ The upstream readme follows unchanged after this section.
 | Ray-traced shadows | Working on DX12 for the world, movers and skinned characters. Alpha-tested static surfaces (grates) still use shadow maps. |
 | Volumetric lighting and fog | Working on DX12 and Vulkan. |
 | Soft particles, translucent fog, ambient dust | Working on DX12 and Vulkan. |
+| Persistent corpses | Working. Ragdolled demons can stay instead of burning away, up to a cap. |
 | Parallax occlusion mapping | Working on DX12, with height maps derived from normal maps. Vulkan compiled but not yet tested. |
-| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, volumetric fog, ambient dust, soft particles and parallax mapping are in System Options. |
+| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, volumetric fog, ambient dust, soft particles and parallax mapping are in System Options. Corpses is in Game Options. |
 | Ray-traced reflections | Planned |
 
 ## Per-object motion vectors (2026-11-29)
@@ -181,7 +182,8 @@ Skinned characters are skinned a second time each frame by a compute shader (`rt
 | `r_rtShadowsSkinned` | `1` | Also ray trace skinned characters; 0 leaves them in the shadow maps |
 | `r_rtShadowsLightRadius` | `0` | Light size in game units. 0 gives hard shadows; larger values soften them with one noisy ray per pixel, which TAA or DLSS smooths and DLSS Ray Reconstruction denoises |
 | `r_rtShadowsSkipRays` | `0` | Debugging: keep the ray-traced casters out of the shadow maps but do not trace, to show what the rays contribute |
-| `rtStatus` | | Prints availability and the size of the last view's scene |
+| `r_rtShadowsSkinnedCache` | `1` | Keep a skinned character's acceleration structure while its joints do not change (corpses at rest, idle characters) instead of skinning and refitting it every frame |
+| `rtStatus` | | Prints availability and the size of the last view's scene, including how many skinned structures were kept, refitted or built |
 
 How it works: each static model gets one bottom-level acceleration structure, built the first time a view needs it and kept until the level changes. Every view rebuilds the top-level structure from its shadow-casting entities, so movers follow their entity. The ray-traced shaders (`interactionRT.*.hlsl`, which include the normal shadow map shader) are compiled for shader model 6.5 by a separate `ShadersRT` target; every other shader stays at shader model 6.0.
 
@@ -236,6 +238,30 @@ Both use `builtin/texture_color_fog`, which replaces `builtin/texture_color` for
 | `r_ambientDustSize`, `r_ambientDustSpeed`, `r_ambientDustRange` | `0.2`, `1.5`, `384` | Mote radius, drift speed and the edge of the box round the camera, in game units |
 
 Tested on alphalabs1 with a spawned `alphalabs1_hall_smoke` emitter on the RTX 5090, on DX12 and Vulkan. Without particles in view the old and new fog orders give the same image. Cost at 3840x2160 with `com_speeds`: soft particles +0.04 ms, which includes the linear depth pass; translucents fogged at their own depth +0.02 ms; ambient dust +0.006 ms.
+
+## Persistent corpses
+
+In the original game, a killed demon falls as a ragdoll, then burns away and is removed about 2 to 5 seconds later. Zombies already stay. `g_corpses N` keeps the last N demon bodies instead. When a new body would go over the cap, the oldest one burns away as before. It is also in Game Options as "Corpses (SP)": Burn Away, Keep 8, 16, 32 or 64.
+
+| Cvar | Default | Purpose |
+|------|---------|---------|
+| `g_corpses` | `0` | 0 burns bodies away as in the original game; N keeps the last N |
+
+How it works: a monster's script enters `monster_base::state_Dead` to burn and remove the body. The game holds a dead monster just before that state and keeps it in an oldest-first list (`idAI::HoldScriptState`, `idGameLocal::UpdateCorpses`). When the cap is exceeded, or lowered, the oldest bodies are let go into the stock `state_Dead`, so they burn away exactly as before. A body out of the player's sight is removed at once.
+
+Left to the stock script:
+- monsters with their own `state_Dead`, such as bosses and the RoE bruiser, whose chest screen switches off on death;
+- archvile minions that can be resurrected;
+- soul-harvest bodies;
+- the lost soul, which has no ragdoll.
+
+Because this is done in the engine, it works with any mod's scripts, and needs no script or savegame format changes. A held body is marked in its spawn args, which savegames already store.
+
+Bodies at rest cost almost nothing with ray-traced shadows. Each skinned entity now has its own acceleration structure, kept as it is while the entity's joints are unchanged (the frontend hashes them each frame), and rebuilt in full once after it settles so the structure stays tight. Tested on alphalabs1 with 16 dead imps and two other characters, game time frozen, at 3840x2160 with TAA and ray-traced shadows (two runs of 230 frames each): 2.872 ms with the cache, 2.918 ms when every skinned mesh is skinned and refitted each frame. Images with and without the cache differ no more than two captures of the same frame do.
+
+Tested: 6 imps killed with `g_corpses 4` leave 4 bodies, and the 2 oldest burn away. Setting `g_corpses 0` then burns the rest. With `g_corpses 0` the stock burn-away is unchanged.
+
+Testing note: game-logic tests in the capture harness need `+set com_smp 0`. With the game on its own thread, prints from game code do not reach the console log, and in the unfocused test window monster scripts did not advance.
 
 ## Parallax occlusion mapping
 
