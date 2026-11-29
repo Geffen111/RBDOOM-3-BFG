@@ -1,6 +1,7 @@
 /*
 * Copyright (c) 2014-2021, NVIDIA CORPORATION. All rights reserved.
 * Copyright (C) 2022-2025 Robert Beckebans (id Tech 4x integration)
+* Copyright (C) 2026 Geffen111 (DLSS jitter selection)
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -273,7 +274,10 @@ static float VanDerCorput( size_t base, size_t index )
 
 idVec2 TemporalAntiAliasingPass::GetCurrentPixelOffset( int frameIndex )
 {
-	switch( r_taaJitter.GetInteger() )
+	// DLSS is trained on Halton jitter, so use it whenever DLSS replaces the TAA resolve
+	const int jitterMode = backEnd.IsDLSSActive() ? ( int )TemporalAntiAliasingJitter::Halton : r_taaJitter.GetInteger();
+
+	switch( jitterMode )
 	{
 		default:
 		case( int )TemporalAntiAliasingJitter::MSAA:

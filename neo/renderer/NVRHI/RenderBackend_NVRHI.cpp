@@ -201,6 +201,8 @@ void idRenderBackend::Init()
 	commonPasses.Init( deviceManager->GetDevice() );
 	hiZGenPass = nullptr;
 	ssaoPass = nullptr;
+	dlssPass = nullptr;
+	dlssWasActive = false;
 
 	// Maximum resolution of one tile within tiled shadow map. Resolution must be power of two and
 	// square, since quad-tree for managing tiles will not work correctly otherwise. Furthermore
@@ -2125,6 +2127,17 @@ void idRenderBackend::GL_StartFrame()
 		taaPass = new TemporalAntiAliasingPass();
 		taaPass->Init( deviceManager->GetDevice(), &commonPasses, NULL, taaParams );
 	}
+
+	// NVIDIA DLSS is only initialised once it is asked for, so systems without it never load NGX
+	if( !dlssPass )
+	{
+		dlssPass = new DLSSPass();
+	}
+
+	if( r_useDLSS.GetBool() )
+	{
+		dlssPass->Init( deviceManager->GetDevice() );
+	}
 }
 
 /*
@@ -2442,6 +2455,13 @@ void idRenderBackend::ClearCaches()
 		delete taaPass;
 		taaPass = nullptr;
 	}
+
+	if( dlssPass )
+	{
+		delete dlssPass;
+		dlssPass = nullptr;
+	}
+	dlssWasActive = false;
 
 	currentVertexBuffer = nullptr;
 	currentIndexBuffer = nullptr;

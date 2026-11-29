@@ -5202,6 +5202,55 @@ void idRenderBackend::TemporalAAPass( const viewDef_t* _viewDef )
 	renderLog.OpenMainBlock( MRB_TAA );
 	renderLog.OpenBlock( "Render_TemporalAA" );
 
+	// NVIDIA DLSS in DLAA mode takes the place of the TAA resolve: same inputs, same output image
+	const bool useDLSS = IsDLSSActive();
+	if( useDLSS != dlssWasActive )
+	{
+		// the other resolve's history is stale
+		prevViewsValid = false;
+		dlssWasActive = useDLSS;
+	}
+
+	if( useDLSS )
+	{
+		const idVec2 jitter = GetCurrentPixelOffset( _viewDef->taaFrameCount );
+
+		DLSSRenderParams dlssParams;
+		dlssParams.color = globalImages->currentRenderHDRImage->GetTextureHandle();
+		dlssParams.depth = globalImages->currentDepthImage->GetTextureHandle();
+		dlssParams.motionVectors = globalImages->taaMotionVectorsImage->GetTextureHandle();
+		dlssParams.output = globalImages->taaResolvedImage->GetTextureHandle();
+		dlssParams.renderX = _viewDef->viewport.x1;
+		dlssParams.renderY = _viewDef->viewport.y1;
+		dlssParams.renderWidth = _viewDef->viewport.x2 - _viewDef->viewport.x1 + 1;
+		dlssParams.renderHeight = _viewDef->viewport.y2 - _viewDef->viewport.y1 + 1;
+		dlssParams.outputWidth = dlssParams.renderWidth;
+		dlssParams.outputHeight = dlssParams.renderHeight;
+		// R_SetupProjectionMatrix shifts the image by +jitter.x pixels right and +jitter.y pixels up.
+		// DLSS wants the shift in its motion vector space, where y points down, so y flips.
+		// Verified on a frozen scene: this sign is the sharpest and closest to native of all four.
+		dlssParams.jitterX = jitter.x * r_dlssJitterScaleX.GetFloat();
+		dlssParams.jitterY = -jitter.y * r_dlssJitterScaleY.GetFloat();
+		dlssParams.reset = !prevViewsValid;
+		dlssParams.preset = r_dlssPreset.GetInteger();
+
+		renderLog.OpenBlock( "Render_DLSS" );
+		const bool done = dlssPass->Render( commandList, dlssParams );
+		renderLog.CloseBlock();
+
+		if( done )
+		{
+			prevViewsValid = true;
+
+			renderLog.CloseBlock();
+			renderLog.CloseMainBlock();
+			return;
+		}
+
+		// DLSS could not run this frame: fall back to TAA with fresh history
+		prevViewsValid = false;
+	}
+
 	TemporalAntiAliasingParameters params =
 	{
 		r_taaNewFrameWeight.GetFloat(),
@@ -5214,6 +5263,11 @@ void idRenderBackend::TemporalAAPass( const viewDef_t* _viewDef )
 
 	renderLog.CloseBlock();
 	renderLog.CloseMainBlock();
+}
+
+bool idRenderBackend::IsDLSSActive() const
+{
+	return r_useDLSS.GetBool() && R_UseTemporalAA() && dlssPass != nullptr && dlssPass->IsAvailable();
 }
 
 idVec2 idRenderBackend::GetCurrentPixelOffset( int frameIndex ) const

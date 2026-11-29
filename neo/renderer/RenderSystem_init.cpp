@@ -311,6 +311,11 @@ idCVar r_taaObjectMotionVectors( "r_taaObjectMotionVectors", "1", CVAR_RENDERER 
 idCVar r_showMotionVectors( "r_showMotionVectors", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "show the TAA motion vectors: black = no motion, hue = direction, brightness = speed" );
 idCVar r_showMotionVectorsScale( "r_showMotionVectorsScale", "16", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "motion in pixels that r_showMotionVectors draws at full brightness" );
 
+idCVar r_useDLSS( "r_useDLSS", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "use NVIDIA DLSS (DLAA) instead of the TAA resolve; needs TAA (r_antiAliasing 2), DX12 and a build with USE_NGX" );
+idCVar r_dlssPreset( "r_dlssPreset", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NEW, "DLSS render preset hint: 0 = DLSS default, 10 = J, 11 = K, 12 = L, 13 = M", 0, 15 );
+idCVar r_dlssJitterScaleX( "r_dlssJitterScaleX", "1", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "debug: scale applied to the X jitter offset sent to DLSS" );
+idCVar r_dlssJitterScaleY( "r_dlssJitterScaleY", "1", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "debug: scale applied to the Y jitter offset sent to DLSS" );
+
 idCVar r_useCRTPostFX( "r_useCRTPostFX", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NEW, "RetroArch CRT shader: 1 = Matthias CRT, 1 = New Pixie, 2 = Zfast", 0, 3 );
 idCVar r_crtCurvature( "r_crtCurvature", "2", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "rounded borders" );
 idCVar r_crtVignette( "r_crtVignette", "0.8", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "fading into the borders" );
@@ -1574,6 +1579,24 @@ void GfxInfo_f( const idCmdArgs& args )
 
 /*
 =================
+R_DLSSStatus_f
+=================
+*/
+static void R_DLSSStatus_f( const idCmdArgs& args )
+{
+	DLSSPass* dlss = backEnd.GetDLSSPass();
+
+	common->Printf( "DLSS compiled in : %s\n", DLSSPass::IsCompiledIn() ? "yes" : "no" );
+	common->Printf( "DLSS status      : %s\n", dlss ? dlss->GetStatus() : "renderer not started" );
+	common->Printf( "DLSS in use      : %s\n", backEnd.IsDLSSActive() ? "yes (DLAA)" : "no" );
+	if( r_useDLSS.GetBool() && !R_UseTemporalAA() )
+	{
+		common->Printf( "r_useDLSS is set, but DLSS replaces TAA and TAA is off: set r_antiAliasing 2\n" );
+	}
+}
+
+/*
+=================
 R_VidRestart_f
 =================
 */
@@ -1702,6 +1725,7 @@ void R_InitCommands()
 	cmdSystem->AddCommand( "reportSurfaceAreas", R_ReportSurfaceAreas_f, CMD_FL_RENDERER, "lists all used materials sorted by surface area" );
 	cmdSystem->AddCommand( "showInteractionMemory", R_ShowInteractionMemory_f, CMD_FL_RENDERER, "shows memory used by interactions" );
 	cmdSystem->AddCommand( "vid_restart", R_VidRestart_f, CMD_FL_RENDERER, "restarts renderSystem" );
+	cmdSystem->AddCommand( "dlssStatus", R_DLSSStatus_f, CMD_FL_RENDERER, "prints whether NVIDIA DLSS is compiled in, available and in use" );
 	cmdSystem->AddCommand( "listRenderEntityDefs", R_ListRenderEntityDefs_f, CMD_FL_RENDERER, "lists the entity defs" );
 	cmdSystem->AddCommand( "listRenderLightDefs", R_ListRenderLightDefs_f, CMD_FL_RENDERER, "lists the light defs" );
 	cmdSystem->AddCommand( "listModes", R_ListModes_f, CMD_FL_RENDERER, "lists all video modes" );

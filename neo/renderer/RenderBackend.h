@@ -40,6 +40,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "Passes/SsaoPass.h"
 #include "Passes/TonemapPass.h"
 #include "Passes/TemporalAntiAliasingPass.h"
+#include "Passes/DLSSPass.h"
 
 #include "PipelineCache.h"
 
@@ -213,6 +214,11 @@ private:
 public:
 	uint64				GL_GetCurrentState() const;
 	idVec2				GetCurrentPixelOffset( int frameIndex ) const;
+	bool				IsDLSSActive() const;
+	DLSSPass*			GetDLSSPass() const
+	{
+		return dlssPass;
+	}
 
 	nvrhi::ICommandList* GL_GetCommandList() const
 	{
@@ -390,6 +396,8 @@ private:
 	MipMapGenPass*					hiZGenPass;
 	TonemapPass*					toneMapPass;
 	TemporalAntiAliasingPass*		taaPass;
+	DLSSPass*						dlssPass;
+	bool							dlssWasActive;
 
 	BindingCache					bindingCache;
 	SamplerCache					samplerCache;

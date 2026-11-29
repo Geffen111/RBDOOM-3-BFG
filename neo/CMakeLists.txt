@@ -64,6 +64,13 @@ option(USE_VULKAN
 option(USE_VMA
 		"Use AMD's Vulkan Memory Allocator instead of the NVRHI builtin one" ON)
 
+option(USE_NGX
+		"Build optional NVIDIA DLSS support against your own copy of the NVIDIA DLSS SDK (not included, Windows + DX12 only)" OFF)
+
+set(NGX_SDK_PATH "" CACHE PATH "Root of your own NVIDIA DLSS SDK download from github.com/NVIDIA/DLSS (contains include/ and lib/)")
+option(NGX_DEV_DLL
+		"Copy the DLSS SDK development DLL (with the CTRL+ALT+F12 debug overlay) instead of the release DLL next to the exe" OFF)
+
 option(OPTICK
 		"Enable profiling with Optick" OFF)
 
@@ -1101,6 +1108,20 @@ if(MSVC)
 		list(APPEND RBDOOM3_INCLUDES ${RENDERER_NVRHI_INCLUDES})
 		list(APPEND RBDOOM3_SOURCES ${RENDERER_NVRHI_SOURCES})
 	endif()
+
+	# Optional NVIDIA DLSS. The SDK is proprietary and is never part of this repository:
+	# it is only read from NGX_SDK_PATH, and only DLSSPass.cpp sees its headers.
+	if(USE_NGX)
+		if(NOT USE_DX12)
+			message(FATAL_ERROR "USE_NGX requires USE_DX12")
+		endif()
+		if(NOT EXISTS "${NGX_SDK_PATH}/include/nvsdk_ngx_helpers.h")
+			message(FATAL_ERROR "USE_NGX: set NGX_SDK_PATH to your NVIDIA DLSS SDK folder (no include/nvsdk_ngx_helpers.h under \"${NGX_SDK_PATH}\")")
+		endif()
+		message(STATUS "DLSS: using NVIDIA DLSS SDK from ${NGX_SDK_PATH}")
+		add_definitions(-DUSE_NGX)
+		set_source_files_properties(renderer/Passes/DLSSPass.cpp PROPERTIES INCLUDE_DIRECTORIES "${NGX_SDK_PATH}/include")
+	endif()
 	
 	if(OPENAL)
 		add_definitions(-DUSE_OPENAL)
@@ -1239,6 +1260,21 @@ if(MSVC)
         ${ZLIB_LIBRARY}
 		${CMAKE_DL_LIBS}
 		)
+
+	if(USE_NGX)
+		# the engine uses the dynamic CRT (/MD, /MDd), so link the matching NGX static library (_d = /MD flavour)
+		target_link_libraries(${APP_NAME}
+			"$<IF:$<CONFIG:Debug,RelWithDebInfo>,${NGX_SDK_PATH}/lib/Windows_x86_64/x64/nvsdk_ngx_d_dbg.lib,${NGX_SDK_PATH}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib>")
+
+		if(NGX_DEV_DLL)
+			set(NGX_DLL_FLAVOUR dev)
+		else()
+			set(NGX_DLL_FLAVOUR rel)
+		endif()
+		add_custom_command(TARGET ${APP_NAME} POST_BUILD
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NGX_SDK_PATH}/lib/Windows_x86_64/${NGX_DLL_FLAVOUR}/nvngx_dlss.dll" "$<TARGET_FILE_DIR:${APP_NAME}>"
+			COMMENT "Copying nvngx_dlss.dll (${NGX_DLL_FLAVOUR}) next to the executable")
+	endif()
 		
 	# set MSVC default debug directory on executable	
 	if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.8")

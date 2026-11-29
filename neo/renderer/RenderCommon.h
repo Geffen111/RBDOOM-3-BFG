@@ -1303,6 +1303,10 @@ extern idCVar r_taaMotionVectors;
 extern idCVar r_taaObjectMotionVectors;
 extern idCVar r_showMotionVectors;
 extern idCVar r_showMotionVectorsScale;
+extern idCVar r_useDLSS;
+extern idCVar r_dlssPreset;
+extern idCVar r_dlssJitterScaleX;
+extern idCVar r_dlssJitterScaleY;
 
 extern idCVar r_useFilmicPostFX;
 extern idCVar r_useCRTPostFX;

@@ -8,12 +8,12 @@ The upstream readme follows unchanged after this section.
 
 ## Status
 
-| Feature | Branch | State |
-|---|---|---|
-| Per-object motion vectors | `velocity-pass` | Done. Tested on DX12 and Vulkan. |
-| DLAA through NVIDIA NGX | — | Planned |
-| DLSS super resolution | — | Planned |
-| Ray-traced shadows or reflections | — | Planned |
+| Feature | State |
+|---|---|
+| Per-object motion vectors | Done. Tested on DX12 and Vulkan. |
+| DLAA through NVIDIA NGX | Working on DX12, in builds made with your own DLSS SDK. Vulkan not yet. |
+| DLSS super resolution | Planned |
+| Ray-traced shadows or reflections | Planned |
 
 ## Per-object motion vectors (2026-11-29)
 
@@ -25,7 +25,7 @@ This fork adds a second pass after the camera pass. It redraws only the surfaces
 - **GPU-skinned meshes** use the previous frame's joint matrices, bound next to the current ones.
 - The pass reproduces the depth prepass's vertex maths exactly and draws with a depth-equal test. It therefore writes only where that surface is the visible one.
 
-Translucent, deforming, subview and 3D GUI surfaces keep the camera-only vectors. The pass needs TAA (`r_antiAliasing 1` or `2`) and is skipped under MSAA.
+Translucent, deforming, subview and 3D GUI surfaces keep the camera-only vectors. The pass only runs with TAA on, which is `r_antiAliasing 2` (the default) in this build: 0 is no anti-aliasing and 1 is SMAA.
 
 New console variables:
 
@@ -51,11 +51,40 @@ From an empty `build` folder:
 	> cmake -G "Visual Studio 17 2022" -A x64 -DFFMPEG=ON -DBINKDEC=OFF ../neo
 	> cmake --build . --config Release --parallel
 
+## DLAA (NVIDIA DLSS at native resolution)
+
+DLAA replaces the engine's TAA resolve. It takes the same inputs: the HDR frame before tonemapping, the depth buffer, the per-object motion vectors above and the projection jitter. It writes the same output image, so everything after it (tonemapping, bloom, the HUD) is unchanged.
+
+To build it, download the SDK yourself from [github.com/NVIDIA/DLSS](https://github.com/NVIDIA/DLSS), accept NVIDIA's license, unpack it outside this repository, then configure a separate build folder:
+
+	> cmake -G "Visual Studio 17 2022" -A x64 -DFFMPEG=ON -DBINKDEC=OFF -DUSE_NGX=ON -DNGX_SDK_PATH=C:/path/to/DLSS ../neo
+	> cmake --build . --config Release --parallel
+
+The build copies `nvngx_dlss.dll` next to `RBDoom3BFG.exe`. Copy that DLL along with the exe when you install it. `-DNGX_DEV_DLL=ON` copies the SDK's development DLL instead, which adds NVIDIA's CTRL+ALT+F12 debug overlay.
+
+In game:
+
+| Cvar or command | Default | Purpose |
+|---|---|---|
+| `r_useDLSS` | `0` | Use DLAA instead of TAA. Needs `r_antiAliasing 2` (TAA) and `r_graphicsAPI dx12`. |
+| `r_dlssPreset` | `0` | DLSS render preset hint: 0 lets DLSS choose, 10 = J, 11 = K, 12 = L, 13 = M |
+| `dlssStatus` | | Prints whether DLSS is compiled in, available and in use, and why not |
+| `r_dlssLog` | `0` | Writes NVIDIA NGX logs under the save path (set at startup) |
+| `r_dlssJitterScaleX`, `r_dlssJitterScaleY` | `1` | Debugging only: scale or negate the jitter sent to DLSS |
+
+While DLAA is on, the engine uses a 16-phase Halton jitter, the pattern NVIDIA trains DLSS on, whatever `r_taaJitter` says. If DLSS cannot run on a frame, that frame falls back to TAA.
+
+Tested on an RTX 5090 at 1600x900, with game time frozen and film grain off. Against native rendering without anti-aliasing, DLAA kept more edge sharpness than TAA (13.5 vs 12.5 mean luma gradient; native 15.3) and stayed about half as far from the native image (mean difference 2.3 vs 4.4). The jitter sign was chosen by testing all four sign combinations: the one used here was the sharpest and the closest to native.
+
+Not done yet: DLSS super resolution (rendering below output resolution), Vulkan, a texture mip bias tuned for DLSS, and performance measurements.
+
 ## NVIDIA DLSS is not included
 
 This repository contains no NVIDIA DLSS SDK headers, libraries or DLLs, and it never will. The NVIDIA RTX SDKs license forbids using the SDK in a way that makes it subject to an open source license, and this project is GPL-3.0.
 
-The planned DLSS support will be an optional build setting, off by default. Anyone who wants it downloads the SDK themselves from [github.com/NVIDIA/DLSS](https://github.com/NVIDIA/DLSS) and accepts NVIDIA's license. A clean clone builds without any NVIDIA SDK material.
+DLSS is an optional build setting (`USE_NGX`), off by default. Only `neo/renderer/Passes/DLSSPass.cpp` includes the SDK headers, and only from `NGX_SDK_PATH`. A clean clone builds and runs without any NVIDIA material, and `dlssStatus` then reports that DLSS is not compiled in.
+
+**Keep DLSS builds to yourself.** A `USE_NGX` build links NVIDIA's proprietary NGX library into the executable. GPL-3.0 does not allow distributing a binary that combines GPL code with a proprietary library unless every copyright holder grants an exception, and none has. Building it for your own use is fine. Do not share or publish DLSS-enabled executables. This is a reading of the two licenses, not legal advice.
 
 NVIDIA's license asks builds that include SDK source code to say so with this notice: "This software contains source code provided by NVIDIA Corporation." NVIDIA and DLSS are trademarks of NVIDIA Corporation.
 
