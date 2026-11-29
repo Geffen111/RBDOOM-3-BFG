@@ -1074,6 +1074,14 @@ const int INTERACTION_TEXUNIT_SHADOWMAPS	= 5;
 const int INTERACTION_TEXUNIT_JITTER		= 6;
 
 const int INTERACTION_TEXUNIT_AMBIENT_CUBE1 = 7;
+
+// fork: parallax occlusion mapping (the height map is bound at t13 of the material binding set)
+idCVar r_parallaxOcclusion( "r_parallaxOcclusion", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "parallax occlusion mapping on materials with a height map (heightmap() in their bump map, or a parallaxmap line)" );
+idCVar r_parallaxDepth( "r_parallaxDepth", "0.03", CVAR_RENDERER | CVAR_FLOAT | CVAR_ARCHIVE, "parallax occlusion depth, in bump map texture repeats, before each material's own scale", 0.0f, 0.5f );
+idCVar r_parallaxSteps( "r_parallaxSteps", "32", CVAR_RENDERER | CVAR_INTEGER, "most parallax occlusion ray steps, used at grazing angles", 1, 64 );
+idCVar r_parallaxDerivedScale( "r_parallaxDerivedScale", "0.5", CVAR_RENDERER | CVAR_FLOAT | CVAR_ARCHIVE, "depth of height maps derived from normal maps, relative to the relief the normal map implies", 0.0f, 4.0f );
+idCVar r_parallaxDebug( "r_parallaxDebug", "0", CVAR_RENDERER | CVAR_BOOL, "show parallax height maps instead of the lit surfaces (shadow mapped lights only)" );
+idCVar r_parallaxMinSteps( "r_parallaxMinSteps", "8", CVAR_RENDERER | CVAR_INTEGER, "fewest parallax occlusion ray steps, used looking straight at a surface", 1, 64 );
 const int INTERACTION_TEXUNIT_SPECULAR_CUBE1 = 8;
 const int INTERACTION_TEXUNIT_SPECULAR_CUBE2 = 9;
 const int INTERACTION_TEXUNIT_SPECULAR_CUBE3 = 10;
@@ -1714,6 +1722,44 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 		}
 	}
 	// RB end
+
+	// fork: parallax occlusion mapping. Every light pass of a surface marches the same height
+	// map with the same parameters, so the additive passes agree on the displaced coordinates.
+	{
+		nvrhi::ITexture* heightTexture = nullptr;
+		float depth = 0.0f;
+		float derived = 0.0f;
+		const idMaterial* material = ( din->surf != NULL ) ? din->surf->material : NULL;
+		if( r_parallaxOcclusion.GetBool() && !r_skipBump.GetBool() && material != NULL )
+		{
+			if( material->GetParallaxImage() )
+			{
+				heightTexture = ( nvrhi::ITexture* )material->GetParallaxImage()->GetTextureID();
+				depth = r_parallaxDepth.GetFloat() * material->GetParallaxDepthScale();
+			}
+			else if( material->GetParallaxDeriveImage() && parallaxHeightPass )
+			{
+				// r = 0 .. 1 height, g = its range in texture units: the shader scales by g
+				heightTexture = parallaxHeightPass->GetHeightMap( material->GetParallaxDeriveImage() );
+				depth = r_parallaxDerivedScale.GetFloat() * material->GetParallaxDepthScale();
+				derived = 1.0f;
+			}
+
+			if( r_parallaxDebug.GetBool() )
+			{
+				derived = 2.0f;
+			}
+		}
+		if( depth <= 0.0f || heightTexture == nullptr )
+		{
+			heightTexture = nullptr;
+			depth = 0.0f;
+		}
+
+		const idVec4 parallax( depth, float( r_parallaxSteps.GetInteger() ), float( Min( r_parallaxMinSteps.GetInteger(), r_parallaxSteps.GetInteger() ) ), derived );
+		SetFragmentParm( RENDERPARM_PARALLAX, parallax.ToFloatPtr() );
+		currentParallaxTexture = heightTexture;
+	}
 
 	// texture 0 will be the per-surface bump map
 	GL_SelectTexture( INTERACTION_TEXUNIT_BUMP );
@@ -6328,6 +6374,20 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 		windowCoordParm[2] = w;
 		windowCoordParm[3] = h;
 		SetFragmentParm( RENDERPARM_WINDOWCOORD, windowCoordParm ); // rpWindowCoord
+	}
+
+	//-------------------------------------------------
+	// derive the parallax height maps this view's materials still lack
+	//-------------------------------------------------
+	extern idCVar r_parallaxOcclusion;
+	if( is3D && r_parallaxOcclusion.GetBool() && parallaxHeightPass )
+	{
+		renderLog.OpenBlock( "Derive_ParallaxHeights" );
+		parallaxHeightPass->Update( commandList, _viewDef );
+		renderLog.CloseBlock();
+
+		// the compute passes replaced the command list's graphics state
+		currentPipeline = nullptr;
 	}
 
 	//-------------------------------------------------

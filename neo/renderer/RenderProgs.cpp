@@ -488,7 +488,8 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 									 .setVisibility( nvrhi::ShaderType::Pixel )
 									 .addItem( nvrhi::BindingLayoutItem::Texture_SRV( 0 ) )		// normal
 									 .addItem( nvrhi::BindingLayoutItem::Texture_SRV( 1 ) )		// specular
-									 .addItem( nvrhi::BindingLayoutItem::Texture_SRV( 2 ) );	// base color
+									 .addItem( nvrhi::BindingLayoutItem::Texture_SRV( 2 ) )		// base color
+									 .addItem( nvrhi::BindingLayoutItem::Texture_SRV( 13 ) );	// fork: parallax occlusion height map
 
 	auto defaultMaterialLayout = device->createBindingLayout( defaultMaterialLayoutDesc );
 

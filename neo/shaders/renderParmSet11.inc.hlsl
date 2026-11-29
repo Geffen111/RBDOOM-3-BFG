@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2013-2020 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -80,6 +81,8 @@ struct renderParmSet11_t
 
 	float4 rpShadowMatrices[6 * 4];
 	float4 rpShadowAtlasOffsets[6];
+
+	float4 rpParallax;
 };
 
 #if USE_PUSH_CONSTANTS

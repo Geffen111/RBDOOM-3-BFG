@@ -6,6 +6,7 @@ Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014-2025 Robert Beckebans
 Copyright (C) 2014-2016 Kot in Action Creative Artel
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -514,6 +515,25 @@ public:
 	{
 		return fastPathBumpImage;
 	};
+
+	// fork: parallax occlusion mapping. The height map comes from a "parallaxmap <image> [depth]"
+	// line; else world materials (textures/...) have one derived from their bump map on the GPU
+	// (GetParallaxDeriveImage, see ParallaxHeightPass); else models take the heightmap() source
+	// inside the bump map's image program, when that source image exists.
+	idImage* 			GetParallaxImage() const
+	{
+		return parallaxImage;
+	}
+	// the bump map to derive the height map from, NULL when the material does not derive one
+	const idImage* 		GetParallaxDeriveImage() const
+	{
+		return parallaxDeriveImage;
+	}
+	// depth relative to r_parallaxDepth: the parallaxmap value, or heightmap() scale / 4
+	float				GetParallaxDepthScale() const
+	{
+		return parallaxDepthScale;
+	}
 	idImage* 			GetFastPathDiffuseImage() const
 	{
 		return fastPathDiffuseImage;
@@ -988,12 +1008,18 @@ private:
 	void				AddImplicitStages( const textureRepeat_t trpDefault = TR_REPEAT );
 	void				CheckForConstantRegisters();
 	void				SetFastPathImages();
+	void				SetParallaxImage();
 
 private:
 	idStr				desc;				// description
 	idStr				renderBump;			// renderbump command options, without the "renderbump" at the start
 
 	idImage*			lightFalloffImage;	// only for light shaders
+
+	idImage* 			parallaxImage;		// fork: parallax occlusion height map
+	idImage* 			parallaxDeriveImage;	// fork: or the bump map to derive one from
+	float				parallaxDepthScale;
+	idStr				parallaxImageName;	// from a parallaxmap line, loaded once the material is parsed
 
 	idImage* 			fastPathBumpImage;	// if any of these are set, they all will be
 	idImage* 			fastPathDiffuseImage;

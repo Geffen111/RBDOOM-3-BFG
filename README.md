@@ -15,6 +15,7 @@ The upstream readme follows unchanged after this section.
 | DLSS super resolution | Working on DX12 (Quality, Balanced, Performance, Ultra Performance). Vulkan not yet. |
 | Ray-traced shadows | Working on DX12 for the world, movers and skinned characters. Alpha-tested static surfaces (grates) still use shadow maps. |
 | Volumetric lighting and fog | Working on DX12. Vulkan compiled but not yet tested. |
+| Parallax occlusion mapping | Working on DX12, with height maps derived from normal maps. Vulkan compiled but not yet tested. |
 | Settings menu | DLSS, ray-traced shadows, shadow softness and volumetric fog are in System Options. |
 | Ray-traced reflections | Planned |
 
@@ -161,6 +162,33 @@ How it works: a froxel volume covers the view, with one column per 16x16 pixel t
 Tested on alphalabs1 on the RTX 5090. With fog shadows off, the cyan light under the floor grates leaks up into the corridor air; with shadow maps or ray tracing it stays below and around the grates. A camera turn shows no smearing from the temporal blend. Cost at 3840x2160 with `com_speeds`: +0.16 ms with shadow maps (2.02 to 2.18 ms), +0.18 ms with ray-traced shadows, +0.11 ms at DLSS Quality, +0.25 ms with 8 pixel tiles.
 
 Not done yet: translucent surfaces drawn before the fog are fogged at the depth of the opaque surface behind them, and post-process surfaces (glass distortion, heat haze) are not fogged. There is no per-map or per-area density yet.
+
+## Parallax occlusion mapping
+
+`r_parallaxOcclusion 1` gives surfaces depth: each pixel marches a ray into the material's height map and shifts its normal, specular and base colour lookups to where the ray hits, so panels, rings and recesses shift against each other as the view moves. Every light pass of a surface and the ambient/IBL pass march the same ray, so Doom 3's additive lighting stays aligned. It is pure shader work and needs no NVIDIA SDK.
+
+Where the height map comes from:
+
+- A `parallaxmap <image> [depth]` line in the material, if there is one.
+- Otherwise world materials (`textures/...`) derive one from their own normal map on the GPU (`ParallaxHeightPass`). Doom 3 keeps most of its relief only in normal maps baked from high-polygon models, so this is what makes walls and floors work. The slopes are integrated into heights by relaxing a Poisson equation from a coarse grid up to the full size, and the result keeps its real depth range, so a shallow texture stays shallow. Heights are derived the first time a material is drawn, a few per frame, and dropped when the level changes.
+- Otherwise models use the source image of the `heightmap()` call in their bump map, when that file exists. Character and model textures are UV atlases, whose seams would tear derived heights.
+
+Decals and other blended surfaces are left flat so they do not slide over the surface under them.
+
+| Cvar or command | Default | Purpose |
+|---|---|---|
+| `r_parallaxOcclusion` | `0` | Turn parallax occlusion mapping on |
+| `r_parallaxDerivedScale` | `0.5` | Depth of derived height maps, relative to the relief the normal map implies. 1 warps floor strips at grazing angles |
+| `r_parallaxDepth` | `0.03` | Depth of `heightmap()` and `parallaxmap` height maps, in texture repeats |
+| `r_parallaxSteps`, `r_parallaxMinSteps` | `32`, `8` | Ray steps at grazing angles and head on |
+| `r_parallaxDerivePerFrame` | `4` | Height maps derived per frame (about 0.9 ms each) |
+| `r_parallaxDeriveSize`, `r_parallaxDeriveIterations` | `512`, `48` | Derived height map size and solver iterations per grid level |
+| `r_parallaxDebug` | `0` | Show height maps instead of lit surfaces (shadow-mapped lights only) |
+| `parallaxStatus [filter]` | | Lists the loaded materials with height maps, and how many have been derived |
+
+Tested on alphalabs1 with the HD texture mod on the RTX 5090: 297 world materials derive height maps. The sign of the normal maps' y slope was checked by measuring the curl of the slope field, which is lower with the sign the engine decodes on all 12 maps tested. Cost at 3840x2160: corridor 2.41 to 2.90 ms per frame, close-up 2.15 to 2.38 ms.
+
+Limits: a normal map cannot record a sudden step in height, so a feature lying across another (a bar over pipes) inherits its curves and looks wavy at grazing angles. There is no depth write or self-shadowing, so shadows, SSAO and ray tracing still see the flat surface.
 
 ## NVIDIA DLSS is not included
 

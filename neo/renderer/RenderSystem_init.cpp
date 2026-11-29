@@ -1718,6 +1718,62 @@ static void R_DLSSStatus_f( const idCmdArgs& args )
 
 /*
 =================
+R_ParallaxStatus_f
+
+fork: the loaded materials that have a parallax occlusion height map
+=================
+*/
+static void R_ParallaxStatus_f( const idCmdArgs& args )
+{
+	extern idCVar r_parallaxOcclusion;
+	const char* filter = ( args.Argc() > 1 ) ? args.Argv( 1 ) : NULL;
+
+	int numLoaded = 0;
+	int numParallax = 0;
+	int numDerived = 0;
+	int numDerivedReady = 0;
+	const int count = declManager->GetNumDecls( DECL_MATERIAL );
+	for( int i = 0; i < count; i++ )
+	{
+		const idMaterial* material = ( const idMaterial* )declManager->DeclByIndex( DECL_MATERIAL, i, false );
+		if( material == NULL || material->GetState() != DS_PARSED )
+		{
+			continue;
+		}
+		numLoaded++;
+
+		if( material->GetParallaxImage() == NULL && material->GetParallaxDeriveImage() == NULL )
+		{
+			continue;
+		}
+		numParallax++;
+
+		if( material->GetParallaxDeriveImage() )
+		{
+			numDerived++;
+			if( material->GetParallaxDeriveImage() && backEnd.GetParallaxHeightPass() && backEnd.GetParallaxHeightPass()->GetHeightMap( material->GetParallaxDeriveImage() ) )
+			{
+				numDerivedReady++;
+			}
+			if( filter != NULL && idStr::FindText( material->GetName(), filter, false ) >= 0 )
+			{
+				common->Printf( "%-56s derived from %s\n", material->GetName(), material->GetParallaxDeriveImage()->GetName() );
+			}
+			continue;
+		}
+
+		if( filter == NULL || idStr::FindText( material->GetName(), filter, false ) >= 0 )
+		{
+			common->Printf( "%-56s %-48s depth x%.2f\n", material->GetName(), material->GetParallaxImage()->GetName(), material->GetParallaxDepthScale() );
+		}
+	}
+
+	common->Printf( "%d derive theirs from the bump map, %d of those are derived so far\n", numDerived, numDerivedReady );
+	common->Printf( "%d of %d parsed materials have a parallax height map; r_parallaxOcclusion is %d\n", numParallax, numLoaded, r_parallaxOcclusion.GetInteger() );
+}
+
+/*
+=================
 R_RTStatus_f
 =================
 */
@@ -1870,6 +1926,7 @@ void R_InitCommands()
 	cmdSystem->AddCommand( "showInteractionMemory", R_ShowInteractionMemory_f, CMD_FL_RENDERER, "shows memory used by interactions" );
 	cmdSystem->AddCommand( "vid_restart", R_VidRestart_f, CMD_FL_RENDERER, "restarts renderSystem" );
 	cmdSystem->AddCommand( "dlssStatus", R_DLSSStatus_f, CMD_FL_RENDERER, "prints whether NVIDIA DLSS is compiled in, available and in use" );
+	cmdSystem->AddCommand( "parallaxStatus", R_ParallaxStatus_f, CMD_FL_RENDERER, "lists the loaded materials with a parallax occlusion height map [name filter]" );
 	cmdSystem->AddCommand( "rtStatus", R_RTStatus_f, CMD_FL_RENDERER, "prints whether ray traced shadows are available and in use, and the size of the last view's scene" );
 	cmdSystem->AddCommand( "listRenderEntityDefs", R_ListRenderEntityDefs_f, CMD_FL_RENDERER, "lists the entity defs" );
 	cmdSystem->AddCommand( "listRenderLightDefs", R_ListRenderLightDefs_f, CMD_FL_RENDERER, "lists the light defs" );
@@ -2574,6 +2631,12 @@ void idRenderSystemLocal::BeginLevelLoad()
 	if( backEnd.GetRayTracingScene() )
 	{
 		backEnd.GetRayTracingScene()->Clear();
+	}
+
+	// derived parallax height maps belong to this level's bump maps
+	if( backEnd.GetParallaxHeightPass() )
+	{
+		backEnd.GetParallaxHeightPass()->Clear();
 	}
 
 	globalImages->BeginLevelLoad();

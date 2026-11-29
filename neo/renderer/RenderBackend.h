@@ -43,6 +43,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "Passes/DLSSPass.h"
 #include "Passes/RayTracingScene.h"
 #include "Passes/VolumetricFogPass.h"
+#include "Passes/ParallaxHeightPass.h"
 
 #include "PipelineCache.h"
 
@@ -228,6 +229,10 @@ public:
 	{
 		return rtScene;
 	}
+	ParallaxHeightPass*	GetParallaxHeightPass() const
+	{
+		return parallaxHeightPass;
+	}
 
 	nvrhi::ICommandList* GL_GetCommandList() const
 	{
@@ -410,6 +415,8 @@ private:
 	RayTracingScene*				rtScene;				// ray traced shadow BVHs, outlives ClearCaches
 	bool							rtShadowsActive;		// this view's interactions trace against rtScene
 	VolumetricFogPass*				volumetricFogPass;
+	ParallaxHeightPass*				parallaxHeightPass;		// height maps derived from normal maps
+	nvrhi::ITexture*				currentParallaxTexture;	// the height map of the interaction being drawn, t13
 	idVec4							rtAtlasOffset1;			// current light's rpShadowAtlasOffsets[1], kept to add the entity id
 	bool							viewUpscaledToWindow;	// this view's scene colour now fills _taaResolved at the window size
 
@@ -431,6 +438,7 @@ public:
 	void				SetCurrentImage( idImage* image );
 	idImage*			GetCurrentImage();
 	idImage*			GetImageAt( int index );
+	nvrhi::ITexture*	GetParallaxTexture();
 	CommonRenderPasses& GetCommonPasses()
 	{
 		return commonPasses;

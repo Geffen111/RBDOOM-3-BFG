@@ -207,6 +207,8 @@ void idRenderBackend::Init()
 	rtScene = nullptr;
 	rtShadowsActive = false;
 	volumetricFogPass = nullptr;
+	parallaxHeightPass = nullptr;
+	currentParallaxTexture = nullptr;
 
 	// Maximum resolution of one tile within tiled shadow map. Resolution must be power of two and
 	// square, since quad-tree for managing tiles will not work correctly otherwise. Furthermore
@@ -297,6 +299,12 @@ void idRenderBackend::Shutdown()
 	{
 		delete volumetricFogPass;
 		volumetricFogPass = nullptr;
+	}
+
+	if( parallaxHeightPass )
+	{
+		delete parallaxHeightPass;
+		parallaxHeightPass = nullptr;
 	}
 
 	// Delete all renderpass resources
@@ -822,7 +830,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			{
 				nvrhi::BindingSetItem::Texture_SRV( 0, ( nvrhi::ITexture* )GetImageAt( 0 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 1, ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID() ),
-				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() )
+				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() ),
+				nvrhi::BindingSetItem::Texture_SRV( 13, GetParallaxTexture() )	// fork: parallax height map
 			};
 		}
 		else
@@ -830,6 +839,7 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			desc[1].bindings[0].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 0 )->GetTextureID();
 			desc[1].bindings[1].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID();
 			desc[1].bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID();
+			desc[1].bindings[3].resourceHandle = GetParallaxTexture();
 		}
 
 		if( desc[2].bindings.empty() )
@@ -911,7 +921,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			{
 				nvrhi::BindingSetItem::Texture_SRV( 0, ( nvrhi::ITexture* )GetImageAt( 0 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 1, ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID() ),
-				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() )
+				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() ),
+				nvrhi::BindingSetItem::Texture_SRV( 13, GetParallaxTexture() )	// fork: parallax height map
 			};
 		}
 		else
@@ -919,6 +930,7 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			desc[1].bindings[0].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 0 )->GetTextureID();
 			desc[1].bindings[1].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID();
 			desc[1].bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID();
+			desc[1].bindings[3].resourceHandle = GetParallaxTexture();
 		}
 
 		if( desc[2].bindings.empty() )
@@ -1030,7 +1042,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			{
 				nvrhi::BindingSetItem::Texture_SRV( 0, ( nvrhi::ITexture* )GetImageAt( 0 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 1, ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID() ),
-				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() )
+				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() ),
+				nvrhi::BindingSetItem::Texture_SRV( 13, GetParallaxTexture() )	// fork: parallax height map
 			};
 		}
 		else
@@ -1038,6 +1051,7 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			desc[1].bindings[0].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 0 )->GetTextureID();
 			desc[1].bindings[1].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID();
 			desc[1].bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID();
+			desc[1].bindings[3].resourceHandle = GetParallaxTexture();
 		}
 
 		// light projection: 2
@@ -1115,7 +1129,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			{
 				nvrhi::BindingSetItem::Texture_SRV( 0, ( nvrhi::ITexture* )GetImageAt( 0 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 1, ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID() ),
-				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() )
+				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() ),
+				nvrhi::BindingSetItem::Texture_SRV( 13, GetParallaxTexture() )	// fork: parallax height map
 			};
 		}
 		else
@@ -1123,6 +1138,7 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			desc[1].bindings[0].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 0 )->GetTextureID();
 			desc[1].bindings[1].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID();
 			desc[1].bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID();
+			desc[1].bindings[3].resourceHandle = GetParallaxTexture();
 		}
 
 		// light projection: 2
@@ -1196,7 +1212,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			{
 				nvrhi::BindingSetItem::Texture_SRV( 0, ( nvrhi::ITexture* )GetImageAt( 0 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 1, ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID() ),
-				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() )
+				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() ),
+				nvrhi::BindingSetItem::Texture_SRV( 13, GetParallaxTexture() )	// fork: parallax height map
 			};
 		}
 		else
@@ -1205,6 +1222,7 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			bindings[0].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 0 )->GetTextureID();
 			bindings[1].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID();
 			bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID();
+			bindings[3].resourceHandle = GetParallaxTexture();
 		}
 
 		// light projection: 2
@@ -1315,7 +1333,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			{
 				nvrhi::BindingSetItem::Texture_SRV( 0, ( nvrhi::ITexture* )GetImageAt( 0 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 1, ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID() ),
-				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() )
+				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() ),
+				nvrhi::BindingSetItem::Texture_SRV( 13, GetParallaxTexture() )	// fork: parallax height map
 			};
 		}
 		else
@@ -1324,6 +1343,7 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			bindings[0].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 0 )->GetTextureID();
 			bindings[1].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID();
 			bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID();
+			bindings[3].resourceHandle = GetParallaxTexture();
 		}
 
 		// light projection: 2
@@ -2202,6 +2222,12 @@ void idRenderBackend::GL_StartFrame()
 		volumetricFogPass = new VolumetricFogPass();
 		volumetricFogPass->Init( deviceManager->GetDevice(), &commonPasses, &bindingCache );
 	}
+
+	if( !parallaxHeightPass )
+	{
+		parallaxHeightPass = new ParallaxHeightPass();
+		parallaxHeightPass->Init( deviceManager->GetDevice(), &commonPasses, &bindingCache );
+	}
 }
 
 /*
@@ -2724,6 +2750,16 @@ idImage* idRenderBackend::GetCurrentImage()
 idImage* idRenderBackend::GetImageAt( int index )
 {
 	return context.imageParms[index];
+}
+
+// the parallax occlusion height map of the material binding set, white (no depth) when there is none
+nvrhi::ITexture* idRenderBackend::GetParallaxTexture()
+{
+	if( currentParallaxTexture )
+	{
+		return currentParallaxTexture;
+	}
+	return ( nvrhi::ITexture* )globalImages->whiteImage->GetTextureID();
 }
 
 void idRenderBackend::ResetPipelineCache()

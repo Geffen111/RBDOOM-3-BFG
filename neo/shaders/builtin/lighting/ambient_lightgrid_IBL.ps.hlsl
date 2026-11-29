@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2013-2025 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -37,6 +38,9 @@ If you have questions concerning this license or the applicable additional terms
 Texture2D t_Normal				: register( t0 VK_DESCRIPTOR_SET( 1 ) );
 Texture2D t_Specular			: register( t1 VK_DESCRIPTOR_SET( 1 ) );
 Texture2D t_BaseColor			: register( t2 VK_DESCRIPTOR_SET( 1 ) );
+Texture2D				t_Height			: register( t13 VK_DESCRIPTOR_SET( 1 ) );	// fork: parallax occlusion height map
+
+#include "parallax.inc.hlsl"
 
 Texture2D t_BrdfLut				: register( t3 VK_DESCRIPTOR_SET( 2 ) );
 Texture2D t_Ssao				: register( t4 VK_DESCRIPTOR_SET( 2 ) );
@@ -84,6 +88,16 @@ void main( PS_IN fragment, out PS_OUT result )
 		baseUV /= fragment.texcoord0.z;
 		bumpUV /= fragment.texcoord0.z;
 		specUV /= fragment.texcoord0.z;
+	}
+
+	// parallax occlusion mapping
+	if( pc.rpParallax.x > 0.0 && pc.rpPSXDistortions.z <= 0.0 )
+	{
+		float3 parallaxView = ParallaxTangentView( pc.rpGlobalEyePos.xyz - fragment.texcoord7.xyz, fragment.texcoord4, fragment.texcoord5, fragment.texcoord6 );
+		float2 parallaxOffset = ParallaxOcclusionOffset( t_Height, s_Material, bumpUV, parallaxView, pc.rpParallax, pc.rpBumpMatrixS, pc.rpBumpMatrixT );
+		bumpUV += parallaxOffset;
+		baseUV += ParallaxTransferOffset( parallaxOffset, pc.rpBumpMatrixS, pc.rpBumpMatrixT, pc.rpDiffuseMatrixS, pc.rpDiffuseMatrixT );
+		specUV += ParallaxTransferOffset( parallaxOffset, pc.rpBumpMatrixS, pc.rpBumpMatrixT, pc.rpSpecularMatrixS, pc.rpSpecularMatrixT );
 	}
 
 	float4 bumpMap =		t_Normal.Sample( s_Material, bumpUV );

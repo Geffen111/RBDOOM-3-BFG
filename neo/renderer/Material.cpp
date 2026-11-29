@@ -6,6 +6,7 @@ Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014-2024 Robert Beckebans
 Copyright (C) 2014-2016 Kot in Action Creative Artel
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -122,6 +123,10 @@ void idMaterial::CommonInit()
 	suppressInSubview = false;
 	refCount = 0;
 	portalSky = false;
+	parallaxImage = NULL;
+	parallaxDeriveImage = NULL;
+	parallaxDepthScale = 1.0f;
+	parallaxImageName.Clear();
 	fastPathBumpImage = NULL;
 	fastPathDiffuseImage = NULL;
 	fastPathSpecularImage = NULL;
@@ -2876,6 +2881,26 @@ void idMaterial::ParseMaterial( idLexer& src )
 			src.ParseRestOfLine( renderBump );
 			continue;
 		}
+		// fork: parallax occlusion height map, "parallaxmap <image program> [depth scale]"
+		else if( !token.Icmp( "parallaxmap" ) )
+		{
+			str = R_ParsePastImageProgram( src );
+			parallaxImageName = str;
+
+			idToken depthToken;
+			if( src.ReadTokenOnLine( &depthToken ) )
+			{
+				if( depthToken.type == TT_NUMBER )
+				{
+					parallaxDepthScale = depthToken.GetFloatValue();
+				}
+				else
+				{
+					src.UnreadToken( &depthToken );
+				}
+			}
+			continue;
+		}
 		// diffusemap for stage shortcut
 		else if( !token.Icmp( "diffusemap" ) || !token.Icmp( "basecolormap" ) )
 		{
@@ -3290,6 +3315,9 @@ bool idMaterial::Parse( const char* text, const int textLength, bool allowBinary
 
 	// See if the material is trivial for the fast path
 	SetFastPathImages();
+
+	// fork: find its parallax occlusion height map
+	SetParallaxImage();
 
 	pd = NULL;	// the pointer will be invalid after exiting this function
 
@@ -3902,6 +3930,131 @@ fail:
 	fastPathBumpImage = NULL;
 	fastPathDiffuseImage = NULL;
 	fastPathSpecularImage = NULL;
+}
+
+/*
+=============
+R_FindHeightmapSource
+
+the first argument and the scale of a heightmap() call inside an image program, such as
+"addnormals( textures/x_local, heightmap( textures/x_bmp, 3 ) )"
+=============
+*/
+static bool R_FindHeightmapSource( const char* program, idStr& source, float& scale )
+{
+	idStr text( program );
+	const int start = text.Find( "heightmap", false );
+	if( start < 0 )
+	{
+		return false;
+	}
+
+	const char* p = text.c_str() + start + 9;
+	while( *p == ' ' || *p == '\t' )
+	{
+		p++;
+	}
+	if( *p != '(' )
+	{
+		return false;
+	}
+	p++;
+	while( *p == ' ' || *p == '\t' )
+	{
+		p++;
+	}
+
+	const char* nameStart = p;
+	while( *p && *p != ',' && *p != ')' && *p != ' ' && *p != '\t' && *p != '(' )
+	{
+		p++;
+	}
+	if( *p == '(' || p == nameStart )
+	{
+		return false;	// the source is an image program of its own
+	}
+	source.Clear();
+	source.Append( nameStart, int( p - nameStart ) );
+
+	while( *p == ' ' || *p == '\t' )
+	{
+		p++;
+	}
+	scale = 4.0f;
+	if( *p == ',' )
+	{
+		scale = atof( p + 1 );
+	}
+	return true;
+}
+
+// true when the image's source file is on disk (or in a pak), under any of the extensions R_LoadImage tries
+static bool R_ImageSourceExists( const char* name )
+{
+	idStr base( name );
+	base.StripFileExtension();
+	static const char* extensions[] = { ".tga", ".png", ".jpg" };
+	for( int i = 0; i < 3; i++ )
+	{
+		if( fileSystem->ReadFile( ( base + extensions[i] ).c_str(), NULL, NULL ) > 0 )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+=============
+idMaterial::SetParallaxImage
+
+fork: the height map for parallax occlusion mapping
+=============
+*/
+void idMaterial::SetParallaxImage()
+{
+	parallaxImage = NULL;
+	parallaxDeriveImage = NULL;
+
+	if( parallaxImageName.Length() > 0 )
+	{
+		parallaxImage = globalImages->ImageFromFile( parallaxImageName.c_str(), TF_DEFAULT, TR_REPEAT, TD_LOOKUP_TABLE_MONO );
+		return;
+	}
+
+	// decals and other blended surfaces sit on top of another surface and would slide over it
+	if( coverage == MC_TRANSLUCENT || polygonOffset != 0.0f || TestMaterialFlag( MF_POLYGONOFFSET ) )
+	{
+		return;
+	}
+
+	for( int i = 0; i < GetNumStages(); i++ )
+	{
+		const shaderStage_t* stage = GetStage( i );
+		if( stage->lighting != SL_BUMP || stage->texture.image == NULL )
+		{
+			continue;
+		}
+
+		// world materials: derive the heights from the whole bump map, whose normal map holds the
+		// large relief; character and model maps are UV atlases, whose seams would tear the heights
+		const char* bumpName = stage->texture.image->GetName();
+		if( idStr::Icmpn( GetName(), "textures/", 9 ) == 0 && bumpName[0] != '_' && idStr::FindText( bumpName, "_flat", false ) < 0 )
+		{
+			parallaxDeriveImage = stage->texture.image;
+			parallaxDepthScale = 1.0f;
+			return;
+		}
+
+		idStr source;
+		float scale;
+		if( R_FindHeightmapSource( bumpName, source, scale ) && R_ImageSourceExists( source.c_str() ) )
+		{
+			parallaxDepthScale = idMath::ClampFloat( 0.25f, 2.0f, scale * 0.25f );
+			parallaxImage = globalImages->ImageFromFile( source.c_str(), TF_DEFAULT, TR_REPEAT, TD_LOOKUP_TABLE_MONO );
+		}
+		return;
+	}
 }
 
 // RB begin
