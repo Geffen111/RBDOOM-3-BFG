@@ -104,6 +104,7 @@ struct drawSurf_t
 	drawSurf_t** 			linkChain;			// defer linking to lights to a serial section to avoid a mutex
 	idScreenRect			scissorRect;		// for scissor clipping, local inside renderView viewport
 	const struct portalArea_s*	area;			// RB: if != NULL then the area provides valid lightgrid
+	bool					softParticle;		// fork: a particle system's surface, which fades out into geometry
 };
 
 // areas have references to hold all the lights and entities in them
@@ -851,6 +852,11 @@ enum bindingLayoutType_t
 	// per-object velocity pass: uniforms (+ current joints t11, previous-frame joints t12)
 	BINDING_LAYOUT_VELOCITY,
 	BINDING_LAYOUT_VELOCITY_SKINNED,
+
+	// fork: translucent stages with soft particle fade and the volumetric fog at their depth:
+	// uniforms (+ joints t11), stage texture t0, linear depth t1, fog volume t2, two samplers
+	BINDING_LAYOUT_TEXTURE_FOG,
+	BINDING_LAYOUT_TEXTURE_FOG_SKINNED,
 
 	// NO GPU SKINNING ANYMORE
 	BINDING_LAYOUT_POST_PROCESS_INGAME,

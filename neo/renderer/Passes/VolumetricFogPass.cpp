@@ -39,6 +39,20 @@ idCVar r_volumetricFogSlices( "r_volumetricFogSlices", "64", CVAR_RENDERER | CVA
 idCVar r_volumetricFogTemporal( "r_volumetricFogTemporal", "0.9", CVAR_RENDERER | CVAR_FLOAT, "weight of last frame's fog volume, which hides the noise of the per frame sample positions", 0.0f, 0.98f );
 idCVar r_volumetricFogDebug( "r_volumetricFogDebug", "0", CVAR_RENDERER | CVAR_INTEGER, "1 = show only the fog's in-scattered light, 2 = only its transmittance", 0, 2 );
 idCVar r_volumetricFogShadows( "r_volumetricFogShadows", "1", CVAR_RENDERER | CVAR_BOOL, "shadow the fog with the lights' shadow maps, and ray traced shadows when they are on" );
+idCVar r_volumetricFogTranslucents( "r_volumetricFogTranslucents", "1", CVAR_RENDERER | CVAR_BOOL, "draw translucent surfaces after the volumetric fog and fog each at its own depth; 0 fogs them at the depth of the wall behind" );
+
+idCVar r_softParticles( "r_softParticles", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "particles fade out where they meet geometry instead of cutting a hard edge" );
+idCVar r_softParticleDebug( "r_softParticleDebug", "0", CVAR_RENDERER | CVAR_INTEGER, "1 = show the soft particle fade, 2 = the scene's linear depth, 3 = the stage colour, opaque, 4 = the fog's transmittance to it, 5 = the fog's in-scattered light", 0, 5 );
+idCVar r_softParticleDistance( "r_softParticleDistance", "12", CVAR_RENDERER | CVAR_FLOAT, "game units in front of geometry over which particles fade out", 0.5f, 256.0f );
+
+idCVar r_ambientDust( "r_ambientDust", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "dust motes in the air round the camera, lit by the volumetric fog's light (needs r_volumetricFog 1)" );
+idCVar r_ambientDustDensity( "r_ambientDustDensity", "40", CVAR_RENDERER | CVAR_FLOAT | CVAR_ARCHIVE, "motes per 100x100x100 game units", 0.0f, 1000.0f );
+idCVar r_ambientDustBrightness( "r_ambientDustBrightness", "2.0", CVAR_RENDERER | CVAR_FLOAT | CVAR_ARCHIVE, "scales the light the motes reflect", 0.0f, 100.0f );
+idCVar r_ambientDustSize( "r_ambientDustSize", "0.2", CVAR_RENDERER | CVAR_FLOAT, "mote radius in game units", 0.05f, 8.0f );
+idCVar r_ambientDustSpeed( "r_ambientDustSpeed", "1.5", CVAR_RENDERER | CVAR_FLOAT, "how fast the motes drift, in game units per second", 0.0f, 64.0f );
+idCVar r_ambientDustRange( "r_ambientDustRange", "384", CVAR_RENDERER | CVAR_FLOAT, "edge of the box of motes round the camera, in game units", 64.0f, 2048.0f );
+
+static const int MAX_DUST_MOTES = 65536;
 
 static const float VOLUME_NEAR = 8.0f;					// game units; the first slice ends a little further out
 static const float HISTORY_CUT_DISTANCE = 512.0f;		// a camera jump at least this far drops the history
@@ -58,6 +72,8 @@ VolumetricFogPass::VolumetricFogPass()
 	, historyValid( false )
 	, lastFrame( 0 )
 	, numDispatchedLights( 0 )
+	, noFogVolumeCleared( false )
+	, dustPipelineFramebuffer( nullptr )
 	, initialized( false )
 {
 	memset( &constants, 0, sizeof( constants ) );
@@ -134,9 +150,67 @@ void VolumetricFogPass::Init( nvrhi::IDevice* _device, CommonRenderPasses* _comm
 		nvrhi::BindingLayoutItem::Texture_UAV( 0 )
 	};
 
+	nvrhi::BindingLayoutDesc linearDepthLayout;
+	linearDepthLayout.visibility = nvrhi::ShaderType::Compute;
+	linearDepthLayout.bindings =
+	{
+		nvrhi::BindingLayoutItem::VolatileConstantBuffer( 0 ),
+		nvrhi::BindingLayoutItem::Texture_SRV( 0 ),
+		nvrhi::BindingLayoutItem::Texture_UAV( 0 )
+	};
+
+	// what translucent stages sample when there is no fog
+	{
+		nvrhi::TextureDesc desc;
+		desc.width = 1;
+		desc.height = 1;
+		desc.depth = 1;
+		desc.dimension = nvrhi::TextureDimension::Texture3D;
+		desc.format = nvrhi::Format::RGBA16_FLOAT;
+		desc.isUAV = true;
+		desc.initialState = nvrhi::ResourceStates::ShaderResource;
+		desc.keepInitialState = true;
+		desc.debugName = "VolumetricFogNone";
+		noFogVolume = device->createTexture( desc );
+	}
+
 	initialized = CreateShader( inject, "builtin/fog/volumetric_inject", injectLayout ) &&
 				  CreateShader( integrate, "builtin/fog/volumetric_integrate", integrateLayout ) &&
-				  CreateShader( apply, "builtin/fog/volumetric_apply", applyLayout );
+				  CreateShader( apply, "builtin/fog/volumetric_apply", applyLayout ) &&
+				  CreateShader( linearDepth, "builtin/fog/linear_depth", linearDepthLayout );
+
+	// ambient dust
+	{
+		idList<shaderMacro_t> macros;
+		dustVS = renderProgManager.GetShader( renderProgManager.FindShader( "builtin/fog/ambient_dust", SHADER_STAGE_VERTEX, "", macros, true, LAYOUT_DRAW_VERT ) );
+		dustPS = renderProgManager.GetShader( renderProgManager.FindShader( "builtin/fog/ambient_dust", SHADER_STAGE_FRAGMENT, "", macros, true, LAYOUT_DRAW_VERT ) );
+
+		nvrhi::BindingLayoutDesc dustLayout;
+		dustLayout.visibility = nvrhi::ShaderType::All;
+		dustLayout.bindings =
+		{
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer( 0 ),
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer( 1 ),
+			nvrhi::BindingLayoutItem::Texture_SRV( 0 ),
+			nvrhi::BindingLayoutItem::Texture_SRV( 1 ),
+			nvrhi::BindingLayoutItem::Texture_SRV( 2 ),
+			nvrhi::BindingLayoutItem::Sampler( 0 )
+		};
+		dustBindingLayout = device->createBindingLayout( dustLayout );
+
+		nvrhi::BufferDesc dustBufferDesc;
+		dustBufferDesc.byteSize = sizeof( AmbientDustConstants );
+		dustBufferDesc.debugName = "AmbientDustConstants";
+		dustBufferDesc.isConstantBuffer = true;
+		dustBufferDesc.isVolatile = true;
+		dustBufferDesc.maxVersions = 16;
+		dustConstantBuffer = device->createBuffer( dustBufferDesc );
+
+		if( !dustVS || !dustPS )
+		{
+			common->Warning( "VolumetricFogPass: ambient dust disabled, its shaders did not load" );
+		}
+	}
 
 	if( !initialized )
 	{
@@ -406,4 +480,164 @@ void VolumetricFogPass::Finish( nvrhi::ICommandList* commandList, nvrhi::ITextur
 
 	historyIndex ^= 1;
 	historyValid = true;
+}
+
+nvrhi::ITexture* VolumetricFogPass::LinearizeDepth( nvrhi::ICommandList* commandList, const viewDef_t* viewDef, nvrhi::ITexture* depth )
+{
+	if( !initialized )
+	{
+		return nullptr;
+	}
+
+	if( !noFogVolumeCleared )
+	{
+		commandList->clearTextureFloat( noFogVolume, nvrhi::AllSubresources, nvrhi::Color( 0.0f, 0.0f, 0.0f, 1.0f ) );
+		noFogVolumeCleared = true;
+	}
+
+	const nvrhi::TextureDesc& depthDesc = depth->getDesc();
+	if( !linearDepthTexture || linearDepthTexture->getDesc().width != depthDesc.width || linearDepthTexture->getDesc().height != depthDesc.height )
+	{
+		nvrhi::TextureDesc desc;
+		desc.width = depthDesc.width;
+		desc.height = depthDesc.height;
+		desc.format = nvrhi::Format::R32_FLOAT;
+		desc.isUAV = true;
+		desc.initialState = nvrhi::ResourceStates::ShaderResource;
+		desc.keepInitialState = true;
+		desc.debugName = "LinearDepth";
+		linearDepthTexture = device->createTexture( desc );
+	}
+
+	const int renderWidth = viewDef->viewport.x2 - viewDef->viewport.x1 + 1;
+	const int renderHeight = viewDef->viewport.y2 - viewDef->viewport.y1 + 1;
+
+	extern idCVar r_znear;
+	const float zNear = ( viewDef->renderView.cramZNear ) ? ( r_znear.GetFloat() * 0.25f ) : r_znear.GetFloat();
+
+	// BeginView sets these again for the fog
+	constants.viewOrigin.w = zNear;
+	constants.renderSize = idVec4( renderWidth, renderHeight, 1.0f / renderWidth, 1.0f / renderHeight );
+	commandList->writeBuffer( constantBuffer, &constants, sizeof( constants ) );
+
+	nvrhi::BindingSetDesc bindings;
+	bindings.bindings =
+	{
+		nvrhi::BindingSetItem::ConstantBuffer( 0, constantBuffer ),
+		nvrhi::BindingSetItem::Texture_SRV( 0, depth ),
+		nvrhi::BindingSetItem::Texture_UAV( 0, linearDepthTexture )
+	};
+
+	nvrhi::ComputeState state;
+	state.pipeline = linearDepth.pipeline;
+	state.bindings = { bindingCache->GetOrCreateBindingSet( bindings, linearDepth.bindingLayout ) };
+
+	commandList->setComputeState( state );
+	commandList->dispatch( ( renderWidth + 7 ) / 8, ( renderHeight + 7 ) / 8, 1 );
+
+	return linearDepthTexture;
+}
+
+nvrhi::ITexture* VolumetricFogPass::GetIntegratedVolume( bool fogged ) const
+{
+	return ( fogged && integratedVolume ) ? integratedVolume.Get() : noFogVolume.Get();
+}
+
+void VolumetricFogPass::GetTranslucentParms( idVec4& volumeParm, idVec4& screenParm ) const
+{
+	volumeParm = idVec4( volumeNear, volumeDepth / idMath::Log( volumeFar / volumeNear ), 1.0f / Max( volumeDepth, 1 ), 0.0f );
+	screenParm = idVec4( 1.0f / ( tileSize * Max( volumeWidth, 1 ) ), 1.0f / ( tileSize * Max( volumeHeight, 1 ) ), 0.0f, 0.0f );
+}
+
+void VolumetricFogPass::DrawAmbientDust( nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer, const viewDef_t* viewDef, nvrhi::ITexture* linearDepth,
+										 bool afterResolve, int targetWidth, int targetHeight )
+{
+	if( !initialized || !historyValid || !dustVS || !dustPS || linearDepth == nullptr )
+	{
+		return;
+	}
+
+	const float boxSize = r_ambientDustRange.GetFloat();
+	const float boxVolume = boxSize * boxSize * boxSize * 1e-6f;
+	const int count = idMath::ClampInt( 0, MAX_DUST_MOTES, idMath::Ftoi( r_ambientDustDensity.GetFloat() * boxVolume ) );
+	if( count <= 0 || r_ambientDustBrightness.GetFloat() <= 0.0f )
+	{
+		return;
+	}
+
+	if( !dustPipeline || dustPipelineFramebuffer != framebuffer )
+	{
+		nvrhi::GraphicsPipelineDesc psoDesc;
+		psoDesc.bindingLayouts = { dustBindingLayout };
+		psoDesc.VS = dustVS;
+		psoDesc.PS = dustPS;
+		psoDesc.primType = nvrhi::PrimitiveType::TriangleStrip;
+		psoDesc.renderState.rasterState.setCullNone();
+		psoDesc.renderState.depthStencilState.depthTestEnable = false;
+		psoDesc.renderState.depthStencilState.depthWriteEnable = false;
+		psoDesc.renderState.depthStencilState.stencilEnable = false;
+
+		nvrhi::BlendState::RenderTarget& blend = psoDesc.renderState.blendState.targets[0];
+		blend.blendEnable = true;
+		blend.srcBlend = nvrhi::BlendFactor::One;
+		blend.destBlend = nvrhi::BlendFactor::One;
+		blend.blendOp = nvrhi::BlendOp::Add;
+		blend.srcBlendAlpha = nvrhi::BlendFactor::Zero;
+		blend.destBlendAlpha = nvrhi::BlendFactor::One;
+		blend.blendOpAlpha = nvrhi::BlendOp::Add;
+
+		dustPipeline = device->createGraphicsPipeline( psoDesc, framebuffer );
+		dustPipelineFramebuffer = framebuffer;
+		if( !dustPipeline )
+		{
+			return;
+		}
+	}
+
+	const int renderWidth = int( constants.renderSize.x );
+	const int renderHeight = int( constants.renderSize.y );
+
+	const idVec3 right = -viewDef->renderView.viewaxis[1];
+	const idVec3 up = viewDef->renderView.viewaxis[2];
+	const float tanX = idMath::Tan( viewDef->renderView.fov_x * idMath::PI / 360.0f );
+
+	AmbientDustConstants dust;
+	const idRenderMatrix& viewProj = afterResolve ? viewDef->worldSpace.unjitteredMVP : viewDef->worldSpace.mvp;
+	for( int i = 0; i < 4; i++ )
+	{
+		dust.viewProj[i] = idVec4( viewProj[i][0], viewProj[i][1], viewProj[i][2], viewProj[i][3] );
+	}
+	dust.cameraRight = idVec4( right.x, right.y, right.z, boxSize );
+	dust.cameraUp = idVec4( up.x, up.y, up.z, MS2SEC( viewDef->renderView.time[0] ) );
+	dust.params = idVec4( r_ambientDustSize.GetFloat(), r_ambientDustBrightness.GetFloat(), r_ambientDustSpeed.GetFloat(), 2.0f * tanX / targetWidth );
+	dust.fogTexScale = idVec4( 1.0f / ( tileSize * volumeWidth ), 1.0f / ( tileSize * volumeHeight ), renderWidth, renderHeight );
+	dust.targetScale = idVec4( float( renderWidth ) / targetWidth, float( renderHeight ) / targetHeight, 0.0f, 0.0f );
+
+	commandList->writeBuffer( dustConstantBuffer, &dust, sizeof( dust ) );
+
+	// the history volume written by the last Finish holds this frame's blended scattering
+	nvrhi::BindingSetDesc bindings;
+	bindings.bindings =
+	{
+		nvrhi::BindingSetItem::ConstantBuffer( 0, constantBuffer ),
+		nvrhi::BindingSetItem::ConstantBuffer( 1, dustConstantBuffer ),
+		nvrhi::BindingSetItem::Texture_SRV( 0, historyVolumes[ historyIndex ^ 1 ] ),
+		nvrhi::BindingSetItem::Texture_SRV( 1, integratedVolume ),
+		nvrhi::BindingSetItem::Texture_SRV( 2, linearDepth ),
+		nvrhi::BindingSetItem::Sampler( 0, commonPasses->m_LinearClampSampler )
+	};
+
+	nvrhi::GraphicsState state;
+	state.pipeline = dustPipeline;
+	state.framebuffer = framebuffer;
+	state.bindings = { bindingCache->GetOrCreateBindingSet( bindings, dustBindingLayout ) };
+	state.viewport.addViewport( nvrhi::Viewport( 0.0f, float( targetWidth ), 0.0f, float( targetHeight ), 0.0f, 1.0f ) );
+	state.viewport.addScissorRect( nvrhi::Rect( 0, targetWidth, 0, targetHeight ) );
+
+	commandList->setGraphicsState( state );
+
+	nvrhi::DrawArguments args;
+	args.vertexCount = 4;
+	args.instanceCount = count;
+	commandList->draw( args );
 }

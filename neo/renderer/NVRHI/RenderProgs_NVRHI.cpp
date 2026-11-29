@@ -532,6 +532,15 @@ void idRenderProgManager::SelectUniforms( renderParmSet_t* renderParmSet, int bi
 			break;
 		}
 
+		case renderParmSet16:
+		{
+			for( int i = 0; i < rpMaximalSet16.Num(); i++ )
+			{
+				memcpy( &renderParmSet->maximalSet[i], &uniforms[rpMaximalSet16[i]], sizeof( idVec4 ) );
+			}
+			break;
+		}
+
 		case renderParmNullSet:
 		default:
 		{

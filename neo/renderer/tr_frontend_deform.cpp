@@ -1112,6 +1112,7 @@ static drawSurf_t* R_ParticleDeform( drawSurf_t* surf, bool useArea, nvrhi::ICom
 		drawSurf->extraGLState = 0;
 
 		R_SetupDrawSurfShader( drawSurf, stage->material, renderEntity );
+		drawSurf->softParticle = true;
 
 		drawSurf->linkChain = NULL;
 		drawSurf->nextOnLight = drawSurfList;

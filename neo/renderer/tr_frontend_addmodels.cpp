@@ -228,6 +228,10 @@ void R_SetupDrawSurfShader( drawSurf_t* drawSurf, const idMaterial* shader, cons
 	drawSurf->material = shader;
 	drawSurf->sort = shader->GetSort();
 
+	// fork: particle systems (.prt models) fade into geometry; R_ParticleDeform marks its own surfaces
+	drawSurf->softParticle = renderEntity != NULL && renderEntity->hModel != NULL && renderEntity->hModel->IsDynamicModel() == DM_CONTINUOUS &&
+							 idStr::CheckExtension( renderEntity->hModel->Name(), ".prt" );
+
 	// process the shader expressions for conditionals / color / texcoords
 	const float*	constRegs = shader->ConstantRegisters();
 	if( likely( constRegs != NULL ) )

@@ -174,6 +174,9 @@ private:
 	void				FogPass( const drawSurf_t* drawSurfs,  const drawSurf_t* drawSurfs2, const viewLight_t* vLight );
 	void				FogAllLights();
 	void				DrawVolumetricFog( const viewDef_t* _viewDef );
+	bool                MainViewTargets( const viewDef_t* _viewDef, nvrhi::ITexture** colorTexture, nvrhi::ITexture** depthTexture ) const;
+	void                PrepareTranslucents( const viewDef_t* _viewDef );
+	void				DrawAmbientDust( const viewDef_t* _viewDef, bool afterResolve );
 
 	void				SetupInteractionStage( const shaderStage_t* surfaceStage, const float* surfaceRegs, const float lightColor[4],
 			idVec4 matrix[2], float color[4] );
@@ -417,6 +420,15 @@ private:
 	RayTracingScene*				rtScene;				// ray traced shadow BVHs, outlives ClearCaches
 	bool							rtShadowsActive;		// this view's interactions trace against rtScene
 	VolumetricFogPass*				volumetricFogPass;
+
+	// soft particles and translucent surfaces fogged at their own depth (see PrepareTranslucents)
+	float                           shaderPassSortLimit;    // below SS_POST_PROCESS: DrawShaderPasses stops at the first surface sorted there
+	bool                            translucentPass;        // drawing the shader passes that follow the volumetric fog
+	bool                            translucentFogValid;    // the volumetric fog ran for this view
+	nvrhi::ITexture*                translucentDepth;       // linear depth of the opaque scene, nullptr when not made for this view
+	nvrhi::ITexture*                translucentFogVolume;
+	idVec4                          translucentFogVolumeParm;
+	idVec4                          translucentFogScreenParm;
 	ParallaxHeightPass*				parallaxHeightPass;		// height maps derived from normal maps
 	nvrhi::ITexture*				currentParallaxTexture;	// the height map of the interaction being drawn, t13
 	idVec4							rtAtlasOffset1;			// current light's rpShadowAtlasOffsets[1], kept to add the entity id

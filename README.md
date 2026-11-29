@@ -15,9 +15,10 @@ The upstream readme follows unchanged after this section.
 | DLSS super resolution | Working on DX12 (Quality, Balanced, Performance, Ultra Performance). Vulkan not yet. |
 | DLSS Ray Reconstruction | Working on DX12 in every DLSS mode, denoising soft ray-traced shadows. Vulkan not yet. |
 | Ray-traced shadows | Working on DX12 for the world, movers and skinned characters. Alpha-tested static surfaces (grates) still use shadow maps. |
-| Volumetric lighting and fog | Working on DX12. Vulkan compiled but not yet tested. |
+| Volumetric lighting and fog | Working on DX12 and Vulkan. |
+| Soft particles, translucent fog, ambient dust | Working on DX12 and Vulkan. |
 | Parallax occlusion mapping | Working on DX12, with height maps derived from normal maps. Vulkan compiled but not yet tested. |
-| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, volumetric fog and parallax mapping are in System Options. |
+| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, volumetric fog, ambient dust, soft particles and parallax mapping are in System Options. |
 | Ray-traced reflections | Planned |
 
 ## Per-object motion vectors (2026-11-29)
@@ -211,7 +212,30 @@ How it works: a froxel volume covers the view, with one column per 16x16 pixel t
 
 Tested on alphalabs1 on the RTX 5090. With fog shadows off, the cyan light under the floor grates leaks up into the corridor air; with shadow maps or ray tracing it stays below and around the grates. A camera turn shows no smearing from the temporal blend. Cost at 3840x2160 with `com_speeds`: +0.16 ms with shadow maps (2.02 to 2.18 ms), +0.18 ms with ray-traced shadows, +0.11 ms at DLSS Quality, +0.25 ms with 8 pixel tiles.
 
-Not done yet: translucent surfaces drawn before the fog are fogged at the depth of the opaque surface behind them, and post-process surfaces (glass distortion, heat haze) are not fogged. There is no per-map or per-area density yet.
+Translucent surfaces are fogged at their own depth (next section). Not done yet: post-process surfaces (glass distortion, heat haze) are not fogged, and there is no per-map or per-area density.
+
+## Soft particles, translucent fog and ambient dust
+
+**Soft particles** (`r_softParticles 1`, on by default): smoke, steam and other particle sprites fade out over the last 12 units in front of the wall or floor behind them, instead of cutting a hard line where their quads meet geometry. It applies to `.prt` particle systems and `deform particle` surfaces, works with or without the fog, and other translucent surfaces (decals, glass) are left alone.
+
+**Translucent surfaces fogged at their own depth** (`r_volumetricFogTranslucents 1`): with the volumetric fog on, the opaque scene is fogged first, then translucent surfaces draw on top and each one looks the fog up at its own depth. Smoke in a hazy corridor now hides some of the haze behind it, where before the far wall's haze was laid over the smoke as well. Alpha-blended, premultiplied and additive stages are exact; modulating stages fade towards no effect with distance. Custom-program stages (`program` / `vertexProgram`), screen texgen, cinematic and GUI stages are not fogged.
+
+Both use `builtin/texture_color_fog`, which replaces `builtin/texture_color` for the affected stages, and a linear depth copy of the opaque scene made before the translucent surfaces draw (`builtin/fog/linear_depth.cs.hlsl`).
+
+**Ambient dust** (`r_ambientDust 1`, needs `r_volumetricFog 1`): a few thousand motes float in a box that travels with the camera. Each mote is lit only by the light the fog gathered at its position, so the air looks empty in the dark and motes glint in light shafts and lamp glow. Everything comes from a hash of the instance id in the vertex shader, so there is no vertex data or CPU work. With TAA or DLSS the motes are drawn after the temporal resolve, at output resolution, because motes a pixel or two wide have no motion vectors of their own and the resolve averaged them away in a camera turn (`builtin/fog/ambient_dust.*.hlsl`).
+
+| Cvar | Default | Purpose |
+|---|---|---|
+| `r_softParticles` | `1` | Fade particles into geometry |
+| `r_softParticleDistance` | `12` | Fade distance in game units |
+| `r_softParticleDebug` | `0` | 1 fade, 2 scene depth, 3 stage colour, 4 fog transmittance, 5 fog light, drawn opaque on the affected stages |
+| `r_volumetricFogTranslucents` | `1` | Draw translucent surfaces after the fog and fog each at its own depth |
+| `r_ambientDust` | `0` | Turn the motes on |
+| `r_ambientDustDensity` | `40` | Motes per 100x100x100 units |
+| `r_ambientDustBrightness` | `2` | Scales the light the motes reflect |
+| `r_ambientDustSize`, `r_ambientDustSpeed`, `r_ambientDustRange` | `0.2`, `1.5`, `384` | Mote radius, drift speed and the edge of the box round the camera, in game units |
+
+Tested on alphalabs1 with a spawned `alphalabs1_hall_smoke` emitter on the RTX 5090, on DX12 and Vulkan. Without particles in view the old and new fog orders give the same image. Cost at 3840x2160 with `com_speeds`: soft particles +0.04 ms, which includes the linear depth pass; translucents fogged at their own depth +0.02 ms; ambient dust +0.006 ms.
 
 ## Parallax occlusion mapping
 

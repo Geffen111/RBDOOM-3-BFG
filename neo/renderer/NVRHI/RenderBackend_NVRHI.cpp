@@ -210,6 +210,13 @@ void idRenderBackend::Init()
 	rtShadowsActive = false;
 	volumetricFogPass = nullptr;
 	parallaxHeightPass = nullptr;
+	shaderPassSortLimit = SS_POST_PROCESS;
+	translucentPass = false;
+	translucentFogValid = false;
+	translucentDepth = nullptr;
+	translucentFogVolume = nullptr;
+	translucentFogVolumeParm.Zero();
+	translucentFogScreenParm.Zero();
 	currentParallaxTexture = nullptr;
 
 	// Maximum resolution of one tile within tiled shadow map. Resolution must be power of two and
@@ -744,6 +751,44 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 		{
 			desc[2].bindings[0].resourceHandle = ( nvrhi::ISampler* )GetImageAt( 0 )->GetSampler( samplerCache );
 		}
+	}
+	else if( type == BINDING_LAYOUT_TEXTURE_FOG || type == BINDING_LAYOUT_TEXTURE_FOG_SKINNED )
+	{
+		nvrhi::ITexture* linearDepth = translucentDepth ? translucentDepth : commonPasses.m_BlackTexture.Get();
+		nvrhi::ITexture* fogVolume = translucentFogVolume;
+		if( fogVolume == nullptr && volumetricFogPass )
+		{
+			fogVolume = volumetricFogPass->GetIntegratedVolume( false );
+		}
+
+		if( type == BINDING_LAYOUT_TEXTURE_FOG_SKINNED )
+		{
+			desc[0].bindings =
+			{
+				uniformsBindingSetItem,
+				nvrhi::BindingSetItem::StructuredBuffer_SRV( 11, currentJointBuffer, nvrhi::Format::UNKNOWN, nvrhi::BufferRange( currentJointOffset, sizeof( idVec4 ) * numBoneMatrices ) )
+			};
+		}
+		else
+		{
+			desc[0].bindings =
+			{
+				uniformsBindingSetItem
+			};
+		}
+
+		desc[1].bindings =
+		{
+			nvrhi::BindingSetItem::Texture_SRV( 0, ( nvrhi::ITexture* )GetImageAt( 0 )->GetTextureID() ),
+			nvrhi::BindingSetItem::Texture_SRV( 1, linearDepth ),
+			nvrhi::BindingSetItem::Texture_SRV( 2, fogVolume )
+		};
+
+		desc[2].bindings =
+		{
+			nvrhi::BindingSetItem::Sampler( 0, ( nvrhi::ISampler* )GetImageAt( 0 )->GetSampler( samplerCache ) ),
+			nvrhi::BindingSetItem::Sampler( 1, commonPasses.m_LinearClampSampler )
+		};
 	}
 	else if( type == BINDING_LAYOUT_CONSTANT_BUFFER_ONLY )
 	{

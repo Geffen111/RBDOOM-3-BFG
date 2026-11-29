@@ -226,7 +226,8 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 			rpNominalSet12.Num() * sizeof( idVec4 ) > sizeof( rpNominalSet ) ||
 			rpNominalSet13.Num() * sizeof( idVec4 ) > sizeof( rpNominalSet ) ||
 			rpMaximalSet14.Num() * sizeof( idVec4 ) > sizeof( rpMaximalSet ) ||
-			rpNominalSet15.Num() * sizeof( idVec4 ) > sizeof( rpNominalSet ) )
+			rpNominalSet15.Num() * sizeof( idVec4 ) > sizeof( rpNominalSet ) ||
+			rpMaximalSet16.Num() * sizeof( idVec4 ) > sizeof( rpMaximalSet ) )
 	{
 		common->FatalError( "Renderparm subset sizes exceed push constant buffer sizes" );
 	}
@@ -411,6 +412,17 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 				renderParmLayoutTypes[rpNominalSet15[i]].AddUnique( ( bindingLayoutType_t )layoutType );
 			}
 		}
+		else if( rpMaximalSet16LayoutTypes.Find( ( bindingLayoutType_t )layoutType ) )
+		{
+			layoutTypeAttributes[layoutType].rpSubSet  = renderParmSet16;
+			layoutTypeAttributes[layoutType].rpBufSize = rpMaximalSet16.Num() * sizeof( idVec4 );
+			layoutTypeAttributes[layoutType].cbStatic  = false;
+
+			for( int i = 0; i < rpMaximalSet16.Num(); i++ )
+			{
+				renderParmLayoutTypes[rpMaximalSet16[i]].AddUnique( ( bindingLayoutType_t )layoutType );
+			}
+		}
 		else
 		{
 			layoutTypeAttributes[layoutType].rpSubSet  = renderParmNullSet;
@@ -517,6 +529,24 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 	bindingLayouts[BINDING_LAYOUT_AMBIENT_LIGHTING_IBL_SKINNED] =
 	{
 		uniformsLayout( BINDING_LAYOUT_AMBIENT_LIGHTING_IBL_SKINNED, true ), defaultMaterialLayout, ambientIblLayout, samplerTwoBindingLayout
+	};
+
+	// fork: translucent stages with soft particles and the volumetric fog
+	auto textureFogLayoutDesc = nvrhi::BindingLayoutDesc()
+								.setVisibility( nvrhi::ShaderType::Pixel )
+								.addItem( nvrhi::BindingLayoutItem::Texture_SRV( 0 ) )		// stage texture
+								.addItem( nvrhi::BindingLayoutItem::Texture_SRV( 1 ) )		// linear depth of the opaque scene
+								.addItem( nvrhi::BindingLayoutItem::Texture_SRV( 2 ) );		// integrated volumetric fog
+
+	auto textureFogLayout = device->createBindingLayout( textureFogLayoutDesc );
+
+	bindingLayouts[BINDING_LAYOUT_TEXTURE_FOG] =
+	{
+		uniformsLayout( BINDING_LAYOUT_TEXTURE_FOG, false ), textureFogLayout, samplerTwoBindingLayout
+	};
+	bindingLayouts[BINDING_LAYOUT_TEXTURE_FOG_SKINNED] =
+	{
+		uniformsLayout( BINDING_LAYOUT_TEXTURE_FOG_SKINNED, true ), textureFogLayout, samplerTwoBindingLayout
 	};
 
 	auto blitLayoutDesc = nvrhi::BindingLayoutDesc()
@@ -873,6 +903,8 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 		{ BUILTIN_TEXTURE_VERTEXCOLOR, "builtin/texture_color", "", { { "USE_GPU_SKINNING", "0" }, {"USE_SRGB", "0" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TEXTURE ) } }, false, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_TEXTURE },
 		{ BUILTIN_TEXTURE_VERTEXCOLOR_SRGB, "builtin/texture_color", "_sRGB", { { "USE_GPU_SKINNING", "0" }, {"USE_SRGB", "1" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TEXTURE ) } }, false, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_TEXTURE },
 		{ BUILTIN_TEXTURE_VERTEXCOLOR_SKINNED, "builtin/texture_color", "_skinned", { { "USE_GPU_SKINNING", "1" }, {"USE_SRGB", "0" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TEXTURE_SKINNED ) } }, true, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_TEXTURE_SKINNED },
+		{ BUILTIN_TEXTURE_VERTEXCOLOR_FOG, "builtin/texture_color_fog", "", { { "USE_GPU_SKINNING", "0" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TEXTURE_FOG ) } }, false, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_TEXTURE_FOG },
+		{ BUILTIN_TEXTURE_VERTEXCOLOR_FOG_SKINNED, "builtin/texture_color_fog", "_skinned", { { "USE_GPU_SKINNING", "1" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TEXTURE_FOG_SKINNED ) } }, true, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_TEXTURE_FOG_SKINNED },
 		{ BUILTIN_TEXTURE_TEXGEN_VERTEXCOLOR, "builtin/texture_color_texgen", "", { { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TEXGEN ) } }, false, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_TEXGEN },
 
 		{ BUILTIN_INTERACTION, "builtin/lighting/interaction", "", { { "USE_GPU_SKINNING", "0" }, { "USE_PBR", "0" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_DRAW_INTERACTION ) } }, false, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_DRAW_INTERACTION },
@@ -1096,6 +1128,7 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 	{
 		renderProgs[builtinShaders[BUILTIN_COLOR_SKINNED]].usesJoints = true;
 		renderProgs[builtinShaders[BUILTIN_TEXTURE_VERTEXCOLOR_SKINNED]].usesJoints = true;
+		renderProgs[builtinShaders[BUILTIN_TEXTURE_VERTEXCOLOR_FOG_SKINNED]].usesJoints = true;
 		renderProgs[builtinShaders[BUILTIN_INTERACTION_SKINNED]].usesJoints = true;
 		renderProgs[builtinShaders[BUILTIN_INTERACTION_AMBIENT_SKINNED]].usesJoints = true;
 		renderProgs[builtinShaders[BUILTIN_ENVIRONMENT_SKINNED]].usesJoints = true;

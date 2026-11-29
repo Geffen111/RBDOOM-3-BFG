@@ -4238,6 +4238,48 @@ NON-INTERACTION SHADER PASSES
 =============================================================================================
 */
 
+extern idCVar r_volumetricFog;
+extern idCVar r_volumetricFogTranslucents;
+extern idCVar r_softParticles;
+extern idCVar r_softParticleDistance;
+extern idCVar r_softParticleDebug;
+extern idCVar r_ambientDust;
+
+/*
+=====================
+R_TranslucentBlendMode
+
+how builtin/texture_color_fog applies the fog and the soft particle fade under a stage's blend
+=====================
+*/
+static int R_TranslucentBlendMode( uint64 glState )
+{
+	const uint64 src = glState & GLS_SRCBLEND_BITS;
+	const uint64 dst = glState & GLS_DSTBLEND_BITS;
+
+	if( dst == GLS_DSTBLEND_ONE && ( src == GLS_SRCBLEND_ONE || src == GLS_SRCBLEND_SRC_ALPHA ) )
+	{
+		return 1;	// additive
+	}
+	if( src == GLS_SRCBLEND_SRC_ALPHA && dst == GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA )
+	{
+		return 2;	// alpha blended
+	}
+	if( src == GLS_SRCBLEND_ONE && dst == GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA )
+	{
+		return 3;	// premultiplied alpha
+	}
+	if( ( src == GLS_SRCBLEND_DST_COLOR && dst == GLS_DSTBLEND_ZERO ) || ( src == GLS_SRCBLEND_ZERO && dst == GLS_DSTBLEND_SRC_COLOR ) )
+	{
+		return 4;	// modulate
+	}
+	if( src == GLS_SRCBLEND_ONE && dst == GLS_DSTBLEND_ZERO )
+	{
+		return 5;	// opaque
+	}
+	return 0;
+}
+
 /*
 =====================
 idRenderBackend::DrawShaderPasses
@@ -4275,6 +4317,12 @@ int idRenderBackend::DrawShaderPasses( const drawSurf_t* const* const drawSurfs,
 	{
 		const drawSurf_t* surf = drawSurfs[i];
 		const idMaterial* shader = surf->material;
+
+		// fork: with the volumetric fog drawn before translucent surfaces, the opaque ones come first
+		if( shaderPassSortLimit < SS_POST_PROCESS && surf->sort >= shaderPassSortLimit )
+		{
+			break;
+		}
 
 		if( !shader->HasAmbient() )
 		{
@@ -4640,7 +4688,19 @@ int idRenderBackend::DrawShaderPasses( const drawSurf_t* const* const drawSurfs,
 			}
 			else
 			{
-				if( surf->jointCache )
+				const bool softParticle = surf->softParticle && translucentDepth != nullptr && r_softParticles.GetBool();
+				const bool fogged = translucentPass && translucentFogValid;
+
+				if( softParticle || fogged )
+				{
+					renderProgManager.BindShader_TextureVertexColorFog( surf->jointCache != 0 );
+
+					const idVec4 translucentParm( softParticle ? r_softParticleDistance.GetFloat() : 0.0f, float( R_TranslucentBlendMode( stageGLState ) ), fogged ? 1.0f : 0.0f, float( r_softParticleDebug.GetInteger() ) );
+					SetFragmentParm( RENDERPARM_TRANSLUCENT, translucentParm.ToFloatPtr() );
+					SetFragmentParm( RENDERPARM_FOG_VOLUME, translucentFogVolumeParm.ToFloatPtr() );
+					SetFragmentParm( RENDERPARM_FOG_SCREEN, translucentFogScreenParm.ToFloatPtr() );
+				}
+				else if( surf->jointCache )
 				{
 					renderProgManager.BindShader_TextureVertexColorSkinned();
 				}
@@ -5063,32 +5123,117 @@ lit fog in the air: every light's in-scattering goes into a froxel volume, which
 HDR scene colour (see VolumetricFogPass)
 ==================
 */
-void idRenderBackend::DrawVolumetricFog( const viewDef_t* _viewDef )
+bool idRenderBackend::MainViewTargets( const viewDef_t* _viewDef, nvrhi::ITexture** colorTexture, nvrhi::ITexture** depthTexture ) const
 {
-	extern idCVar r_volumetricFog;
-	extern idCVar r_volumetricFogShadows;
-
-	if( !r_volumetricFog.GetBool() || volumetricFogPass == nullptr || currentFrameBuffer == nullptr )
+	if( volumetricFogPass == nullptr || currentFrameBuffer == nullptr )
 	{
-		return;
+		return false;
 	}
 
-	// the main 3D view only; the pass indexes the render targets from their corner
+	// the main 3D view only; the passes index the render targets from their corner
 	if( _viewDef->viewEntitys == NULL || _viewDef->isSubview || _viewDef->targetRender || _viewDef->isXraySubview ||
 			( _viewDef->renderView.rdflags & RDF_IRRADIANCE ) || _viewDef->viewport.x1 != 0 || _viewDef->viewport.y1 != 0 )
 	{
-		return;
+		return false;
 	}
 
 	const nvrhi::FramebufferDesc& fbDesc = ( ( nvrhi::IFramebuffer* )currentFrameBuffer->GetApiObject() )->getDesc();
 	if( fbDesc.colorAttachments.empty() || !fbDesc.depthAttachment.valid() )
 	{
+		return false;
+	}
+
+	*colorTexture = fbDesc.colorAttachments[0].texture;
+	*depthTexture = fbDesc.depthAttachment.texture;
+	return ( *colorTexture )->getDesc().isUAV && ( *colorTexture )->getDesc().sampleCount == 1;
+}
+
+/*
+==================
+idRenderBackend::PrepareTranslucents
+
+the opaque scene's linear depth, which soft particles, the translucent fog lookups and the ambient
+dust read while the depth buffer stays bound for depth testing
+==================
+*/
+void idRenderBackend::PrepareTranslucents( const viewDef_t* _viewDef )
+{
+	translucentPass = false;
+	translucentFogValid = false;
+	translucentDepth = nullptr;
+	translucentFogVolume = nullptr;
+
+	const bool fogged = r_volumetricFog.GetBool() && ( r_volumetricFogTranslucents.GetBool() || r_ambientDust.GetBool() );
+	if( !r_softParticles.GetBool() && !fogged )
+	{
 		return;
 	}
 
-	nvrhi::ITexture* colorTexture = fbDesc.colorAttachments[0].texture;
-	nvrhi::ITexture* depthTexture = fbDesc.depthAttachment.texture;
-	if( !colorTexture->getDesc().isUAV || colorTexture->getDesc().sampleCount > 1 )
+	nvrhi::ITexture* colorTexture;
+	nvrhi::ITexture* depthTexture;
+	if( !MainViewTargets( _viewDef, &colorTexture, &depthTexture ) )
+	{
+		return;
+	}
+
+	renderLog.OpenBlock( "Render_LinearDepth", colorBlue );
+
+	translucentDepth = volumetricFogPass->LinearizeDepth( commandList, _viewDef, depthTexture );
+	translucentFogVolume = volumetricFogPass->GetIntegratedVolume( false );
+
+	// the compute pass replaced the command list's graphics state
+	currentPipeline = nullptr;
+
+	renderLog.CloseBlock();
+}
+
+/*
+==================
+idRenderBackend::DrawAmbientDust
+==================
+*/
+void idRenderBackend::DrawAmbientDust( const viewDef_t* _viewDef, bool afterResolve )
+{
+	if( !r_ambientDust.GetBool() || !translucentFogValid || translucentDepth == nullptr )
+	{
+		return;
+	}
+
+	OPTICK_GPU_EVENT( "Render_AmbientDust" );
+	renderLog.OpenBlock( "Render_AmbientDust", colorBlue );
+
+	if( afterResolve )
+	{
+		// the resolve wrote _taaResolved: window sized when DLSS upscaled, else the render size
+		Framebuffer* target = globalFramebuffers.taaResolvedFBO;
+		const int width = viewUpscaledToWindow ? target->GetWidth() : _viewDef->viewport.GetWidth();
+		const int height = viewUpscaledToWindow ? target->GetHeight() : _viewDef->viewport.GetHeight();
+		volumetricFogPass->DrawAmbientDust( commandList, target->GetApiObject(), _viewDef, translucentDepth, true, width, height );
+	}
+	else
+	{
+		volumetricFogPass->DrawAmbientDust( commandList, ( nvrhi::IFramebuffer* )currentFrameBuffer->GetApiObject(), _viewDef, translucentDepth, false,
+											_viewDef->viewport.GetWidth(), _viewDef->viewport.GetHeight() );
+	}
+
+	// the pass set its own graphics state
+	currentPipeline = nullptr;
+
+	renderLog.CloseBlock();
+}
+
+void idRenderBackend::DrawVolumetricFog( const viewDef_t* _viewDef )
+{
+	extern idCVar r_volumetricFogShadows;
+
+	if( !r_volumetricFog.GetBool() )
+	{
+		return;
+	}
+
+	nvrhi::ITexture* colorTexture;
+	nvrhi::ITexture* depthTexture;
+	if( !MainViewTargets( _viewDef, &colorTexture, &depthTexture ) )
 	{
 		return;
 	}
@@ -5220,6 +5365,11 @@ void idRenderBackend::DrawVolumetricFog( const viewDef_t* _viewDef )
 	}
 
 	volumetricFogPass->Finish( commandList, depthTexture, colorTexture );
+
+	// translucent surfaces drawn after this sample the volume at their own depth
+	translucentFogValid = true;
+	translucentFogVolume = volumetricFogPass->GetIntegratedVolume( true );
+	volumetricFogPass->GetTranslucentParms( translucentFogVolumeParm, translucentFogScreenParm );
 
 	// the compute passes replaced the command list's graphics state: make the next draw set it again
 	currentPipeline = nullptr;
@@ -6571,23 +6721,37 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 	// now draw any non-light dependent shading passes
 	//-------------------------------------------------
 
+	//-------------------------------------------------
+	// fork: the opaque scene's linear depth for soft particles and the translucent fog
+	//-------------------------------------------------
+	if( is3D )
+	{
+		PrepareTranslucents( _viewDef );
+	}
+
+	// with the volumetric fog on, translucent surfaces draw after it and are fogged at their own depth
+	const bool fogBeforeTranslucents = is3D && translucentDepth != nullptr && r_volumetricFog.GetBool() && r_volumetricFogTranslucents.GetBool();
+
+	float guiScreenOffset;
+	if( _viewDef->viewEntitys != NULL )
+	{
+		// guiScreenOffset will be 0 in non-gui views
+		guiScreenOffset = 0.0f;
+	}
+	else
+	{
+		guiScreenOffset = stereoEye * _viewDef->renderView.stereoScreenSeparation;
+	}
+
 	int processed = 0;
 	if( !r_skipShaderPasses.GetBool() )
 	{
 		OPTICK_GPU_EVENT( "Render_GenericShaderPasses" );
 
 		renderLog.OpenMainBlock( MRB_DRAW_SHADER_PASSES );
-		float guiScreenOffset;
-		if( _viewDef->viewEntitys != NULL )
-		{
-			// guiScreenOffset will be 0 in non-gui views
-			guiScreenOffset = 0.0f;
-		}
-		else
-		{
-			guiScreenOffset = stereoEye * _viewDef->renderView.stereoScreenSeparation;
-		}
+		shaderPassSortLimit = fogBeforeTranslucents ? float( SS_FAR ) : float( SS_POST_PROCESS );
 		processed = DrawShaderPasses( drawSurfs, numDrawSurfs, guiScreenOffset, stereoEye );
+		shaderPassSortLimit = SS_POST_PROCESS;
 		renderLog.CloseMainBlock();
 	}
 
@@ -6603,11 +6767,32 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 	FogAllLights();
 
 	//-------------------------------------------------
-	// lit volumetric fog over everything drawn so far
+	// lit volumetric fog over everything drawn so far: the opaque scene, plus the translucent
+	// surfaces when r_volumetricFogTranslucents is off
 	//-------------------------------------------------
 	if( is3D )
 	{
 		DrawVolumetricFog( _viewDef );
+
+		// with a temporal resolve the dust is drawn after it, see below
+		if( !R_UseTemporalAA() )
+		{
+			DrawAmbientDust( _viewDef, false );
+		}
+	}
+
+	//-------------------------------------------------
+	// fork: translucent surfaces, fogged at their own depth
+	//-------------------------------------------------
+	if( fogBeforeTranslucents && !r_skipShaderPasses.GetBool() && processed < numDrawSurfs )
+	{
+		OPTICK_GPU_EVENT( "Render_TranslucentShaderPasses" );
+
+		renderLog.OpenMainBlock( MRB_DRAW_SHADER_PASSES );
+		translucentPass = true;
+		processed += DrawShaderPasses( drawSurfs + processed, numDrawSurfs - processed, guiScreenOffset, stereoEye );
+		translucentPass = false;
+		renderLog.CloseMainBlock();
 	}
 
 	//-------------------------------------------------
@@ -6689,6 +6874,12 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 	// runs at full resolution
 	//-------------------------------------------------
 	TemporalAAPass( _viewDef );
+
+	// fork: ambient dust after the temporal resolve, which would average motes of a pixel or two away
+	if( is3D && R_UseTemporalAA() && !_viewDef->isSubview && !( _viewDef->renderView.rdflags & ( RDF_NOAMBIENT | RDF_IRRADIANCE ) ) )
+	{
+		DrawAmbientDust( _viewDef, true );
+	}
 
 	//-------------------------------------------------
 	// tonemapping: convert back from HDR to LDR range

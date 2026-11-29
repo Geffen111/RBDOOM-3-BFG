@@ -46,11 +46,26 @@ and falloff textures, and the shadow map atlas, plus a shadow ray on DX12 when r
 hold the casters the atlas leaves out). The volume is blended with last frame's, reprojected,
 integrated front to back, and the HDR scene colour is fogged with it at each pixel's depth.
 
-Translucent surfaces are drawn before the fog is applied, so they are fogged as if they were at
-the depth of the opaque surface behind them.
+With r_volumetricFogTranslucents the fog is applied to the opaque scene only, and translucent
+surfaces draw after it, each fogged at its own depth from the integrated volume (see
+builtin/texture_color_fog). Otherwise they draw first and are fogged at the depth of the opaque
+surface behind them.
+
+The pass also makes the opaque scene's linear depth for soft particles, and draws the ambient
+dust: motes floating round the camera, lit by the light the fog gathered at their position.
 
 ================================================================================================
 */
+
+struct AmbientDustConstants
+{
+	idVec4	viewProj[4];
+	idVec4	cameraRight;
+	idVec4	cameraUp;
+	idVec4	params;
+	idVec4	fogTexScale;
+	idVec4	targetScale;
+};
 
 struct VolumetricFogConstants
 {
@@ -144,6 +159,23 @@ public:
 		return numDispatchedLights;
 	}
 
+	// the opaque scene's distance along the view direction, from the depth buffer, for soft particles,
+	// the translucent fog lookups and the dust; nullptr when the pass did not load
+	nvrhi::ITexture*        LinearizeDepth( nvrhi::ICommandList* commandList, const viewDef_t* viewDef, nvrhi::ITexture* depth );
+
+	// the volume of in-scattered light and transmittance from the camera of the last Finish, or,
+	// without fog, a volume that leaves everything as it is
+	nvrhi::ITexture*        GetIntegratedVolume( bool fogged ) const;
+
+	// RENDERPARM_FOG_VOLUME and RENDERPARM_FOG_SCREEN for translucent stages, after Finish
+	void                    GetTranslucentParms( idVec4& volumeParm, idVec4& screenParm ) const;
+
+	// motes lit by this view's fog, after Finish, added to framebuffer's HDR colour at targetWidth x
+	// targetHeight: the scene itself, or the image a temporal resolve made of it (afterResolve, which
+	// projects without the TAA jitter)
+	void                    DrawAmbientDust( nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer, const viewDef_t* viewDef, nvrhi::ITexture* linearDepth,
+											 bool afterResolve, int targetWidth, int targetHeight );
+
 private:
 	struct ComputeShader
 	{
@@ -167,6 +199,18 @@ private:
 	bool					injectRTFailed;
 	ComputeShader			integrate;
 	ComputeShader			apply;
+	ComputeShader           linearDepth;
+
+	nvrhi::TextureHandle    linearDepthTexture;
+	nvrhi::TextureHandle    noFogVolume;        // 1x1x1, no light, transmittance 1
+	bool                    noFogVolumeCleared;
+
+	nvrhi::ShaderHandle             dustVS;
+	nvrhi::ShaderHandle             dustPS;
+	nvrhi::BindingLayoutHandle      dustBindingLayout;
+	nvrhi::GraphicsPipelineHandle   dustPipeline;
+	nvrhi::IFramebuffer*            dustPipelineFramebuffer;
+	nvrhi::BufferHandle             dustConstantBuffer;
 
 	nvrhi::TextureHandle	scatteringVolume;	// this frame's injected light, a = extinction
 	nvrhi::TextureHandle	historyVolumes[2];	// blended scattering, ping-ponged between frames

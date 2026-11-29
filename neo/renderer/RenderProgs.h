@@ -218,6 +218,13 @@ enum renderParm_t
 	// parallax occlusion mapping: x = depth in bump map texture units (0 = off), y = most steps, z = fewest steps
 	RENDERPARM_PARALLAX,
 
+	// translucent stages (builtin/texture_color_fog): x = soft particle fade distance (0 = off), y = blend mode, z = 1 to apply the fog
+	RENDERPARM_TRANSLUCENT,
+	// x = distance of the fog volume's first slice, y = slices per unit of log distance, z = 1 / slices
+	RENDERPARM_FOG_VOLUME,
+	// xy = render pixel to fog volume texture coordinate
+	RENDERPARM_FOG_SCREEN,
+
 	RENDERPARM_TOTAL,
 };
 
@@ -241,6 +248,7 @@ enum renderParmSubSet_t
 	renderParmSet13,
 	renderParmSet14,
 	renderParmSet15,
+	renderParmSet16,
 	renderParmNullSet
 };
 
@@ -329,6 +337,10 @@ const idList<bindingLayoutType_t, TAG_RENDER> rpMaximalSet14LayoutTypes = { BIND
 //   - Order must match renderParmSet15.inc.hlsl.
 const idList<renderParm_t, TAG_RENDER> rpNominalSet15 = { RENDERPARM_MVPMATRIX_X, RENDERPARM_MVPMATRIX_Y, RENDERPARM_MVPMATRIX_Z, RENDERPARM_MVPMATRIX_W, RENDERPARM_UNJITTERED_MVPMATRIX_X, RENDERPARM_UNJITTERED_MVPMATRIX_Y, RENDERPARM_UNJITTERED_MVPMATRIX_Z, RENDERPARM_UNJITTERED_MVPMATRIX_W, RENDERPARM_PREV_MVPMATRIX_X, RENDERPARM_PREV_MVPMATRIX_Y, RENDERPARM_PREV_MVPMATRIX_Z, RENDERPARM_PREV_MVPMATRIX_W, RENDERPARM_WINDOWCOORD, RENDERPARM_PROJMATRIX_W, RENDERPARM_PSX_DISTORTIONS };
 const idList<bindingLayoutType_t, TAG_RENDER> rpNominalSet15LayoutTypes = { BINDING_LAYOUT_VELOCITY, BINDING_LAYOUT_VELOCITY_SKINNED };
+
+// fork: rpNominalSet4 plus the soft particle and fog parameters of builtin/texture_color_fog. Order must match renderParmSet16.inc.hlsl.
+const idList<renderParm_t, TAG_RENDER> rpMaximalSet16 = { RENDERPARM_LOCALVIEWORIGIN, RENDERPARM_VERTEXCOLOR_MODULATE, RENDERPARM_VERTEXCOLOR_ADD, RENDERPARM_COLOR, RENDERPARM_MVPMATRIX_X, RENDERPARM_MVPMATRIX_Y, RENDERPARM_MVPMATRIX_Z, RENDERPARM_MVPMATRIX_W, RENDERPARM_PROJMATRIX_W, RENDERPARM_TEXTUREMATRIX_S, RENDERPARM_TEXTUREMATRIX_T, RENDERPARM_TEXGEN_0_S, RENDERPARM_TEXGEN_0_T, RENDERPARM_TEXGEN_0_ENABLED, RENDERPARM_ALPHA_TEST, RENDERPARM_PSX_DISTORTIONS, RENDERPARM_TRANSLUCENT, RENDERPARM_FOG_VOLUME, RENDERPARM_FOG_SCREEN };
+const idList<bindingLayoutType_t, TAG_RENDER> rpMaximalSet16LayoutTypes = { BINDING_LAYOUT_TEXTURE_FOG, BINDING_LAYOUT_TEXTURE_FOG_SKINNED };
 
 enum rpStage_t
 {
@@ -437,6 +449,8 @@ enum
 	BUILTIN_TEXTURE_VERTEXCOLOR,
 	BUILTIN_TEXTURE_VERTEXCOLOR_SRGB,
 	BUILTIN_TEXTURE_VERTEXCOLOR_SKINNED,
+	BUILTIN_TEXTURE_VERTEXCOLOR_FOG,			// fork: soft particles and volumetric fog on translucent stages
+	BUILTIN_TEXTURE_VERTEXCOLOR_FOG_SKINNED,
 	BUILTIN_TEXTURE_TEXGEN_VERTEXCOLOR,
 
 	BUILTIN_INTERACTION,
@@ -714,6 +728,11 @@ public:
 	void	BindShader_TextureVertexColorSkinned()
 	{
 		BindShader_Builtin( BUILTIN_TEXTURE_VERTEXCOLOR_SKINNED );
+	}
+
+	void	BindShader_TextureVertexColorFog( bool skinned )
+	{
+		BindShader_Builtin( skinned ? BUILTIN_TEXTURE_VERTEXCOLOR_FOG_SKINNED : BUILTIN_TEXTURE_VERTEXCOLOR_FOG );
 	}
 
 	void	BindShader_TextureTexGenVertexColor()
