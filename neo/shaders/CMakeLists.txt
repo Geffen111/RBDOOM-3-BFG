@@ -32,19 +32,26 @@ source_group("global" FILES ${globalshaders})
 source_group("user" FILES ${usershaders})
 
 if(STANDALONE)
-    compile_shaders_all_platforms(
-        TARGET Shaders
-        CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/shaders.cfg
-        OUTPUT_BASE ${CMAKE_CURRENT_SOURCE_DIR}/../../content/renderprogs2
-        SHADER_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
-        SOURCES ${shaders}
-    )
+    set(SHADER_OUTPUT_BASE ${CMAKE_CURRENT_SOURCE_DIR}/../../content/renderprogs2)
 else()
-    compile_shaders_all_platforms(
-        TARGET Shaders
-        CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/shaders.cfg
-        OUTPUT_BASE ${CMAKE_CURRENT_SOURCE_DIR}/../../base/renderprogs2 # This path scheme is a bit odd.
-        SHADER_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
-        SOURCES ${shaders}
-    )
+    set(SHADER_OUTPUT_BASE ${CMAKE_CURRENT_SOURCE_DIR}/../../base/renderprogs2) # This path scheme is a bit odd.
 endif()
+
+compile_shaders_all_platforms(
+    TARGET Shaders
+    CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/shaders.cfg
+    OUTPUT_BASE ${SHADER_OUTPUT_BASE}
+    SHADER_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
+    SOURCES ${shaders}
+)
+
+# fork: ray traced shadows use inline ray queries, which need shader model 6.5. They are a
+# separate target so every other shader keeps the upstream shader model 6.0.
+compile_shaders_all_platforms(
+    TARGET ShadersRT
+    CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/shaders_rt.cfg
+    OUTPUT_BASE ${SHADER_OUTPUT_BASE}
+    SHADER_MODEL 6_5
+    SHADER_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
+    SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/builtin/lighting/interactionRT.vs.hlsl ${CMAKE_CURRENT_SOURCE_DIR}/builtin/lighting/interactionRT.ps.hlsl
+)

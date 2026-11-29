@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2013-2024 Robert Beckebans
 Copyright (C) 2020 Panos Karabelas
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -52,6 +53,11 @@ SamplerState 			s_Lighting : register( s1 VK_DESCRIPTOR_SET( 3 ) ); // for sampl
 SamplerComparisonState  s_Shadow   : register( s2 VK_DESCRIPTOR_SET( 3 ) ); // for the depth shadow map sampler with a compare function
 SamplerState 			s_Jitter   : register( s3 VK_DESCRIPTOR_SET( 3 ) ); // for sampling the jitter
 
+#if defined( USE_RAYTRACED_SHADOWS )
+// static and rigid opaque shadow casters; the shadow atlas only holds the casters left out of it
+RaytracingAccelerationStructure t_RayTracedScene : register( t7 VK_DESCRIPTOR_SET( 2 ) );
+#endif
+
 struct PS_IN
 {
 	float4 position		: SV_Position;
@@ -67,6 +73,54 @@ struct PS_IN
 	float4 texcoord9	: TEXCOORD9_centroid;
 	float4 color		: COLOR0;
 };
+
+#if defined( USE_RAYTRACED_SHADOWS )
+float InterleavedGradientNoise( float2 pixel, float frame )
+{
+	pixel += frame * 5.588238;
+	return frac( 52.9829189 * frac( dot( pixel, float2( 0.06711056, 0.00583715 ) ) ) );
+}
+
+// 1 = lit, 0 = a ray traced caster lies between the surface and the light
+float RayTracedShadow( float3 worldPosition, float3 lightPosition, float lightRadius, float2 pixel, float frame )
+{
+	if( lightRadius < 0.0 )
+	{
+		return 1.0;		// r_rtShadowsSkipRays
+	}
+
+	float3 toLight = lightPosition - worldPosition;
+
+	if( lightRadius > 0.0 )
+	{
+		// aim at a random point of a disk around the light for a soft penumbra; TAA or DLSS average the noise
+		float3 axis = normalize( toLight );
+		float3 tangent = normalize( abs( axis.z ) < 0.99 ? cross( axis, float3( 0.0, 0.0, 1.0 ) ) : cross( axis, float3( 1.0, 0.0, 0.0 ) ) );
+		float3 bitangent = cross( axis, tangent );
+		float radius = lightRadius * sqrt( InterleavedGradientNoise( pixel, frame ) );
+		float angle = 6.2831853 * InterleavedGradientNoise( pixel.yx + 17.0, frame );
+		toLight += ( tangent * cos( angle ) + bitangent * sin( angle ) ) * radius;
+	}
+
+	float distance = length( toLight );
+	if( distance < 2.0 )
+	{
+		return 1.0;
+	}
+
+	RayDesc ray;
+	ray.Origin = worldPosition;
+	ray.Direction = toLight / distance;
+	ray.TMin = 1.0;				// game units, keeps the ray off the surface it starts on
+	ray.TMax = distance - 1.0;	// and off the light's own fixture
+
+	RayQuery < RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_FORCE_OPAQUE > query;
+	query.TraceRayInline( t_RayTracedScene, RAY_FLAG_NONE, 0xFF, ray );
+	query.Proceed();
+
+	return ( query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ) ? 0.0 : 1.0;
+}
+#endif
 
 struct PS_OUT
 {
@@ -466,6 +520,12 @@ void main( PS_IN fragment, out PS_OUT result )
 	return;
 #endif
 
+#endif
+
+#if defined( USE_RAYTRACED_SHADOWS )
+	// texcoord8 is the world space vector from the surface to the light
+	float3 worldPosition = pc.rpGlobalLightOrigin.xyz - fragment.texcoord8.xyz;
+	shadow *= RayTracedShadow( worldPosition, pc.rpGlobalLightOrigin.xyz, pc.rpShadowAtlasOffsets[0].z, fragment.position.xy, pc.rpShadowAtlasOffsets[0].w );
 #endif
 
 	// allow shadows to fade out

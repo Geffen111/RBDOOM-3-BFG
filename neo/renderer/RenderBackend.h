@@ -41,6 +41,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "Passes/TonemapPass.h"
 #include "Passes/TemporalAntiAliasingPass.h"
 #include "Passes/DLSSPass.h"
+#include "Passes/RayTracingScene.h"
 
 #include "PipelineCache.h"
 
@@ -221,6 +222,10 @@ public:
 	{
 		return dlssPass;
 	}
+	RayTracingScene*	GetRayTracingScene() const
+	{
+		return rtScene;
+	}
 
 	nvrhi::ICommandList* GL_GetCommandList() const
 	{
@@ -400,6 +405,8 @@ private:
 	TemporalAntiAliasingPass*		taaPass;
 	DLSSPass*						dlssPass;
 	bool							dlssWasActive;
+	RayTracingScene*				rtScene;				// ray traced shadow BVHs, outlives ClearCaches
+	bool							rtShadowsActive;		// this view's interactions trace against rtScene
 	bool							viewUpscaledToWindow;	// this view's scene colour now fills _taaResolved at the window size
 
 	BindingCache					bindingCache;

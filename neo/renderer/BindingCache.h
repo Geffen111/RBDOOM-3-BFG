@@ -3,6 +3,7 @@
 
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -44,6 +45,7 @@ public:
 private:
 	nvrhi::IDevice*                 device;
 	idList<nvrhi::BindingSetHandle> bindingSets;
+	idList<nvrhi::BindingSetDesc>	bindingDescs;	// the desc each set was requested with, see GetCachedBindingSet
 	idHashIndex						bindingHash;
 	idSysMutex                      mutex;
 };

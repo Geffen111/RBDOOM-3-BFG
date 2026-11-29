@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2012-2016 Robert Beckebans
 Copyright (C) 2014-2016 Kot in Action Creative Artel
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -971,7 +972,9 @@ void idCommonLocal::Frame()
 			int	nowTime = Sys_Milliseconds();
 			int	com_frameMsec = nowTime - lastTime;
 			lastTime = nowTime;
-			Printf( "frame:%d all:%3d gfr:%3d rf:%3lld bk:%3lld\n", idLib::frameNumber, com_frameMsec, time_gameFrame, time_frontend / 1000, time_backend / 1000 );
+			// gpu: whole frame, aa: motion vectors + TAA / DLSS resolve, both in milliseconds from GPU timer queries of an earlier frame
+			Printf( "frame:%d all:%3d gfr:%3d rf:%3lld bk:%3lld gpu:%6.3f aa:%6.3f\n", idLib::frameNumber, com_frameMsec, time_gameFrame, time_frontend / 1000, time_backend / 1000,
+					commonLocal.GetRendererGPUMicroseconds() / 1000.0, ( commonLocal.GetRendererGpuMotionVectorsMicroseconds() + commonLocal.GetRendererGpuTAAMicroseconds() ) / 1000.0 );
 			time_gameFrame = 0;
 			time_gameDraw = 0;
 		}

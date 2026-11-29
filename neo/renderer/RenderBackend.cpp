@@ -1409,33 +1409,75 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 							{
 								if( din->surf->jointCache )
 								{
-									renderProgManager.BindShader_PBR_Interaction_ShadowAtlas_Parallel_Skinned();
+									if( rtShadowsActive )
+									{
+										renderProgManager.BindShader_PBR_Interaction_ShadowAtlasRT_Parallel_Skinned();
+									}
+									else
+									{
+										renderProgManager.BindShader_PBR_Interaction_ShadowAtlas_Parallel_Skinned();
+									}
 								}
 								else
 								{
-									renderProgManager.BindShader_PBR_Interaction_ShadowAtlas_Parallel();
+									if( rtShadowsActive )
+									{
+										renderProgManager.BindShader_PBR_Interaction_ShadowAtlasRT_Parallel();
+									}
+									else
+									{
+										renderProgManager.BindShader_PBR_Interaction_ShadowAtlas_Parallel();
+									}
 								}
 							}
 							else if( din->vLight->pointLight )
 							{
 								if( din->surf->jointCache )
 								{
-									renderProgManager.BindShader_PBR_Interaction_ShadowAtlas_Point_Skinned();
+									if( rtShadowsActive )
+									{
+										renderProgManager.BindShader_PBR_Interaction_ShadowAtlasRT_Point_Skinned();
+									}
+									else
+									{
+										renderProgManager.BindShader_PBR_Interaction_ShadowAtlas_Point_Skinned();
+									}
 								}
 								else
 								{
-									renderProgManager.BindShader_PBR_Interaction_ShadowAtlas_Point();
+									if( rtShadowsActive )
+									{
+										renderProgManager.BindShader_PBR_Interaction_ShadowAtlasRT_Point();
+									}
+									else
+									{
+										renderProgManager.BindShader_PBR_Interaction_ShadowAtlas_Point();
+									}
 								}
 							}
 							else
 							{
 								if( din->surf->jointCache )
 								{
-									renderProgManager.BindShader_PBR_Interaction_ShadowAtlas_Spot_Skinned();
+									if( rtShadowsActive )
+									{
+										renderProgManager.BindShader_PBR_Interaction_ShadowAtlasRT_Spot_Skinned();
+									}
+									else
+									{
+										renderProgManager.BindShader_PBR_Interaction_ShadowAtlas_Spot_Skinned();
+									}
 								}
 								else
 								{
-									renderProgManager.BindShader_PBR_Interaction_ShadowAtlas_Spot();
+									if( rtShadowsActive )
+									{
+										renderProgManager.BindShader_PBR_Interaction_ShadowAtlasRT_Spot();
+									}
+									else
+									{
+										renderProgManager.BindShader_PBR_Interaction_ShadowAtlas_Spot();
+									}
 								}
 							}
 						}
@@ -1533,33 +1575,75 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 							{
 								if( din->surf->jointCache )
 								{
-									renderProgManager.BindShader_Interaction_ShadowAtlas_Parallel_Skinned();
+									if( rtShadowsActive )
+									{
+										renderProgManager.BindShader_Interaction_ShadowAtlasRT_Parallel_Skinned();
+									}
+									else
+									{
+										renderProgManager.BindShader_Interaction_ShadowAtlas_Parallel_Skinned();
+									}
 								}
 								else
 								{
-									renderProgManager.BindShader_Interaction_ShadowAtlas_Parallel();
+									if( rtShadowsActive )
+									{
+										renderProgManager.BindShader_Interaction_ShadowAtlasRT_Parallel();
+									}
+									else
+									{
+										renderProgManager.BindShader_Interaction_ShadowAtlas_Parallel();
+									}
 								}
 							}
 							else if( din->vLight->pointLight )
 							{
 								if( din->surf->jointCache )
 								{
-									renderProgManager.BindShader_Interaction_ShadowAtlas_Point_Skinned();
+									if( rtShadowsActive )
+									{
+										renderProgManager.BindShader_Interaction_ShadowAtlasRT_Point_Skinned();
+									}
+									else
+									{
+										renderProgManager.BindShader_Interaction_ShadowAtlas_Point_Skinned();
+									}
 								}
 								else
 								{
-									renderProgManager.BindShader_Interaction_ShadowAtlas_Point();
+									if( rtShadowsActive )
+									{
+										renderProgManager.BindShader_Interaction_ShadowAtlasRT_Point();
+									}
+									else
+									{
+										renderProgManager.BindShader_Interaction_ShadowAtlas_Point();
+									}
 								}
 							}
 							else
 							{
 								if( din->surf->jointCache )
 								{
-									renderProgManager.BindShader_Interaction_ShadowAtlas_Spot_Skinned();
+									if( rtShadowsActive )
+									{
+										renderProgManager.BindShader_Interaction_ShadowAtlasRT_Spot_Skinned();
+									}
+									else
+									{
+										renderProgManager.BindShader_Interaction_ShadowAtlas_Spot_Skinned();
+									}
 								}
 								else
 								{
-									renderProgManager.BindShader_Interaction_ShadowAtlas_Spot();
+									if( rtShadowsActive )
+									{
+										renderProgManager.BindShader_Interaction_ShadowAtlasRT_Spot();
+									}
+									else
+									{
+										renderProgManager.BindShader_Interaction_ShadowAtlas_Spot();
+									}
 								}
 							}
 						}
@@ -1825,6 +1909,11 @@ void idRenderBackend::RenderInteractions( const drawSurf_t* surfList, const view
 				shadowOffsets[ i ].z = 0.0f;
 				shadowOffsets[ i ].w = 0.0f;
 			}
+
+			// ray traced shadows: light radius for soft shadows, and a per-frame noise seed
+			// (a negative radius tells the shader to skip the ray, for r_rtShadowsSkipRays)
+			shadowOffsets[ 0 ].z = rtShadowsActive ? ( r_rtShadowsSkipRays.GetBool() ? -1.0f : r_rtShadowsLightRadius.GetFloat() ) : 0.0f;
+			shadowOffsets[ 0 ].w = float( viewDef->taaFrameCount & 1023 );
 
 			SetVertexParms( RENDERPARM_SHADOW_ATLAS_OFFSET_0, &shadowOffsets[0][0], 6 );
 		}
@@ -3460,6 +3549,12 @@ void idRenderBackend::ShadowMapPassFast( const drawSurf_t* drawSurfs, viewLight_
 
 		// translucent surfaces don't put anything in the depth buffer
 		if( shader->Coverage() == MC_TRANSLUCENT )
+		{
+			continue;
+		}
+
+		// the interaction traces a shadow ray against this surface instead
+		if( atlas && rtShadowsActive && R_SurfaceInRayTracingScene( drawSurf ) )
 		{
 			continue;
 		}
@@ -6113,6 +6208,18 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 		OPTICK_GPU_EVENT( "Render_AmbientPass" );
 
 		AmbientPass( drawSurfs, numDrawSurfs, false );
+	}
+
+	//-------------------------------------------------
+	// ray traced shadows: build the scene first, so the shadow atlas can leave its casters out
+	//-------------------------------------------------
+	rtShadowsActive = false;
+	if( is3D && R_UseRayTracedShadows() && _viewDef->viewLights != NULL && !( _viewDef->renderView.rdflags & RDF_IRRADIANCE ) )
+	{
+		OPTICK_GPU_EVENT( "Build_RTShadowScene" );
+		renderLog.OpenBlock( "Build_RTShadowScene", colorYellow );
+		rtShadowsActive = rtScene->Update( commandList, _viewDef );
+		renderLog.CloseBlock();
 	}
 
 	//-------------------------------------------------

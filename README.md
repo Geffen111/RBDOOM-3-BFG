@@ -13,7 +13,8 @@ The upstream readme follows unchanged after this section.
 | Per-object motion vectors | Done. Tested on DX12 and Vulkan. |
 | DLAA through NVIDIA NGX | Working on DX12, in builds made with your own DLSS SDK. Vulkan not yet. |
 | DLSS super resolution | Working on DX12 (Quality, Balanced, Performance, Ultra Performance). Vulkan not yet. |
-| Ray-traced shadows or reflections | Planned |
+| Ray-traced shadows | First version working on DX12: static and rigid moving geometry. Skinned and alpha-tested casters still use shadow maps. |
+| Ray-traced reflections | Planned |
 
 ## Per-object motion vectors (2026-11-29)
 
@@ -97,7 +98,41 @@ Quality to Performance came out as sharp as TAA at full resolution. With a zombi
 
 How it works: render targets the 3D view draws into (scene colour, depth, motion vectors, normals, AO, hierarchical Z, `_currentRender`) are created at the render size. They are resized at the frame sync point to the size the frontend used for the frame about to be drawn. `_taaResolved` and the LDR targets stay at the window size.
 
-Not done yet: Vulkan, performance measurements, and testing at 4K and of effects that copy the screen after the 3D view (the berserk and hell-time screen effects).
+GPU cost at 3840x2160 on the RTX 5090, same corridor on alphalabs1, from `com_speeds 1` (which now also prints the GPU frame time and the motion vector plus TAA or DLSS time). Averages over two runs of 290 frames per mode, which agreed within 0.01 ms:
+
+| Mode | Renders | GPU ms per frame | Of which TAA or DLSS |
+|---|---|---|---|
+| TAA | 3840x2160 | 2.11 | 0.28 |
+| DLAA | 3840x2160 | 2.98 | 1.17 |
+| Quality | 2560x1440 | 2.26 | 1.10 |
+| Balanced | 2227x1253 | 2.15 | 1.09 |
+| Performance | 1920x1080 | 2.17 | 1.26 |
+| Ultra Performance | 1280x720 | 1.79 | 1.07 |
+
+Doom 3 is light enough that rendering the scene at 4K takes under 2 ms on this card, and DLSS costs about 1.1 ms at 4K output whatever the input size. So upscaling roughly breaks even here, and DLAA costs about 0.9 ms more than TAA. Upscaling starts to pay once the scene gets more expensive, for example with ray tracing. The 4K image was also checked by eye in play.
+
+Not done yet: Vulkan, and testing the effects that copy the screen after the 3D view (the berserk and hell-time screen effects).
+
+## Ray-traced shadows
+
+`r_rtShadows 1` traces a shadow ray per pixel and light, with inline ray queries (DXR 1.1) through NVRHI. It needs DX12, a GPU with DXR 1.1 support and `r_useShadowAtlas 1` (the default). It works without DLSS and needs no NVIDIA SDK.
+
+It is a hybrid. Static and rigid moving geometry (the world, doors, lifts, props) goes into the ray tracing acceleration structures and is left out of the shadow maps. Skinned characters, alpha-tested surfaces such as grates, `noselfshadow` surfaces and entities with skins still cast into the shadow map atlas. The interaction shader multiplies the two shadows. So monsters and grates keep their shadows, and the geometry that makes up most shadows is ray traced.
+
+| Cvar or command | Default | Purpose |
+|---|---|---|
+| `r_rtShadows` | `0` | Turn ray-traced shadows on |
+| `r_rtShadowsLightRadius` | `0` | Light size in game units. 0 gives hard shadows; larger values soften them with one noisy ray per pixel, which TAA or DLSS smooths |
+| `r_rtShadowsSkipRays` | `0` | Debugging: keep the ray-traced casters out of the shadow maps but do not trace, to show what the rays contribute |
+| `rtStatus` | | Prints availability and the size of the last view's scene |
+
+How it works: each static model gets one bottom-level acceleration structure, built the first time a view needs it and kept until the level changes. Every view rebuilds the top-level structure from its shadow-casting entities, so movers follow their entity. The ray-traced shaders (`interactionRT.*.hlsl`, which include the normal shadow map shader) are compiled for shader model 6.5 by a separate `ShadersRT` target; every other shader stays at shader model 6.0.
+
+Tested on the RTX 5090 on alphalabs1. With rays skipped, light leaks under wall panels, along the floor and onto the ceiling. With rays on, the image matches the shadow-mapped one closely (mean difference 0.8 on a 0-255 scale). Cost at 3840x2160, measured with `com_speeds`: TAA 2.09 ms with shadow maps, 2.13 ms with ray tracing; DLSS Quality 2.29 ms either way. The shadow map atlas no longer draws the static geometry, which offsets most of the ray cost.
+
+Not done yet: skinned characters and alpha-tested surfaces in the acceleration structures, which would remove the shadow maps entirely, a denoiser for soft shadows, and Vulkan.
+
+This work also fixed an engine bug: the binding set cache compared each request with the descriptor NVRHI stored. NVRHI stores the unwrapped acceleration structure pointer, so a set holding one never matched, and a new descriptor set was created on every draw until D3D12 reported "Failed to grow a descriptor heap!". The cache now keeps the descriptor it was asked for.
 
 ## NVIDIA DLSS is not included
 

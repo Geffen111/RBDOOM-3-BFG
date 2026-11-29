@@ -418,6 +418,9 @@ struct viewEntity_t
 
 	bool					skipMotionBlur;
 
+	// static model this entity puts into the ray traced shadow scene, NULL if it casts into the shadow maps only
+	const idRenderModel*	rtShadowModel;
+
 	bool					weaponDepthHack;
 	float					modelDepthHack;
 
@@ -874,6 +877,10 @@ enum bindingLayoutType_t
 	BINDING_LAYOUT_HISTOGRAM,
 	BINDING_LAYOUT_EXPOSURE,
 
+	// shadow atlas interaction plus the ray traced shadow scene (TLAS at t7)
+	BINDING_LAYOUT_DRAW_INTERACTION_SM_RT,
+	BINDING_LAYOUT_DRAW_INTERACTION_SM_RT_SKINNED,
+
 	NUM_BINDING_LAYOUTS
 };
 
@@ -1313,6 +1320,9 @@ extern idCVar r_taaObjectMotionVectors;
 extern idCVar r_showMotionVectors;
 extern idCVar r_showMotionVectorsScale;
 extern idCVar r_useDLSS;
+extern idCVar r_rtShadows;
+extern idCVar r_rtShadowsLightRadius;
+extern idCVar r_rtShadowsSkipRays;
 extern idCVar r_dlssMode;
 extern idCVar r_dlssMipBias;
 extern idCVar r_dlssMipBiasOffset;
@@ -1364,6 +1374,7 @@ bool R_UseTemporalAA();
 bool R_UseObjectMotionVectors();
 
 bool R_UseDLSSUpscaling();
+bool R_UseRayTracedShadows();
 void R_GetRenderTargetSize( int& width, int& height );
 int R_GetTAAJitterPhases( const viewDef_t* viewDef );
 

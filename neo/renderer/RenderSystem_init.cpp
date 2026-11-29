@@ -312,6 +312,9 @@ idCVar r_showMotionVectors( "r_showMotionVectors", "0", CVAR_RENDERER | CVAR_BOO
 idCVar r_showMotionVectorsScale( "r_showMotionVectorsScale", "16", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "motion in pixels that r_showMotionVectors draws at full brightness" );
 
 idCVar r_useDLSS( "r_useDLSS", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "use NVIDIA DLSS instead of the TAA resolve; needs TAA (r_antiAliasing 2), DX12 and a build with USE_NGX" );
+idCVar r_rtShadows( "r_rtShadows", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "ray traced shadows for static and rigid moving opaque geometry (DX12, DXR 1.1 GPU); skinned and alpha tested casters stay in the shadow maps. Needs r_useShadowAtlas 1" );
+idCVar r_rtShadowsSkipRays( "r_rtShadowsSkipRays", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "debug: keep the ray traced casters out of the shadow maps but do not trace, to show what the rays contribute" );
+idCVar r_rtShadowsLightRadius( "r_rtShadowsLightRadius", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NEW, "radius in game units of the sphere ray traced shadow rays aim at: 0 gives hard shadows, larger values soften them (relies on TAA or DLSS to smooth the noise)", 0.0f, 64.0f );
 idCVar r_dlssMode( "r_dlssMode", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NEW, "DLSS mode: 0 = DLAA (native resolution), 1 = Quality, 2 = Balanced, 3 = Performance, 4 = Ultra Performance", 0, 4 );
 idCVar r_dlssMipBias( "r_dlssMipBias", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "while DLSS is on, bias texture mip selection by NVIDIA's recommended log2(render width / window width) - 1" );
 idCVar r_dlssMipBiasOffset( "r_dlssMipBiasOffset", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NEW, "added to the DLSS mip bias: raise it towards 1 if textures shimmer or show moire, lower it for more texture detail", -4.0f, 4.0f );
@@ -396,6 +399,17 @@ int R_GetTAAJitterPhases( const viewDef_t* viewDef )
 
 	const float ratio = float( tr.GetWidth() ) / float( viewWidth );
 	return Max( 16, idMath::Ftoi( idMath::Ceil( 8.0f * ratio * ratio ) ) );
+}
+
+/*
+=================
+R_UseRayTracedShadows
+=================
+*/
+bool R_UseRayTracedShadows()
+{
+	return r_rtShadows.GetBool() && r_useShadowAtlas.GetBool() && backEnd.GetRayTracingScene() != nullptr &&
+		   backEnd.GetRayTracingScene()->IsSupported();
 }
 
 bool R_UseTemporalAA()
@@ -1663,6 +1677,27 @@ static void R_DLSSStatus_f( const idCmdArgs& args )
 
 /*
 =================
+R_RTStatus_f
+=================
+*/
+static void R_RTStatus_f( const idCmdArgs& args )
+{
+	RayTracingScene* scene = backEnd.GetRayTracingScene();
+
+	common->Printf( "RT shadows status : %s\n", scene ? scene->GetStatus() : "renderer not started" );
+	common->Printf( "RT shadows in use : %s\n", R_UseRayTracedShadows() ? "yes" : "no" );
+	if( scene )
+	{
+		common->Printf( "last view         : %d instances, %d BLAS (%zu triangles) cached\n", scene->GetNumInstances(), scene->GetNumBLAS(), scene->GetBLASTriangles() );
+	}
+	if( r_rtShadows.GetBool() && !r_useShadowAtlas.GetBool() )
+	{
+		common->Printf( "r_rtShadows is set, but ray traced shadows build on the shadow atlas: set r_useShadowAtlas 1\n" );
+	}
+}
+
+/*
+=================
 R_VidRestart_f
 =================
 */
@@ -1792,6 +1827,7 @@ void R_InitCommands()
 	cmdSystem->AddCommand( "showInteractionMemory", R_ShowInteractionMemory_f, CMD_FL_RENDERER, "shows memory used by interactions" );
 	cmdSystem->AddCommand( "vid_restart", R_VidRestart_f, CMD_FL_RENDERER, "restarts renderSystem" );
 	cmdSystem->AddCommand( "dlssStatus", R_DLSSStatus_f, CMD_FL_RENDERER, "prints whether NVIDIA DLSS is compiled in, available and in use" );
+	cmdSystem->AddCommand( "rtStatus", R_RTStatus_f, CMD_FL_RENDERER, "prints whether ray traced shadows are available and in use, and the size of the last view's scene" );
 	cmdSystem->AddCommand( "listRenderEntityDefs", R_ListRenderEntityDefs_f, CMD_FL_RENDERER, "lists the entity defs" );
 	cmdSystem->AddCommand( "listRenderLightDefs", R_ListRenderLightDefs_f, CMD_FL_RENDERER, "lists the light defs" );
 	cmdSystem->AddCommand( "listModes", R_ListModes_f, CMD_FL_RENDERER, "lists all video modes" );
@@ -2490,6 +2526,12 @@ void idRenderSystemLocal::BeginLevelLoad()
 {
 	// clear binding sets for previous level images and light data #676
 	backEnd.ClearCaches();
+
+	// the ray traced shadow BLASes point at this level's models, which are about to be purged
+	if( backEnd.GetRayTracingScene() )
+	{
+		backEnd.GetRayTracingScene()->Clear();
+	}
 
 	globalImages->BeginLevelLoad();
 	renderModelManager->BeginLevelLoad();

@@ -578,6 +578,19 @@ void R_AddSingleModel( viewEntity_t* vEntity )
 	vEntity->weaponDepthHack = renderEntity->weaponDepthHack;
 	vEntity->skipMotionBlur = renderEntity->skipMotionBlur;
 
+	// ray traced shadows take rigid static models; skinned and animated ones, and entities whose
+	// skin or per-view suppression changes what they cast, keep casting into the shadow maps.
+	// Only the entity's own model qualifies: for dynamic models (particles, beams, liquids, md5)
+	// R_EntityDefDynamicModel returns a per-frame instantiation that also reports DM_STATIC but is
+	// freed when it is regenerated, so the back end must never keep a pointer to it.
+	vEntity->rtShadowModel = NULL;
+	if( model == renderEntity->hModel && model->IsDynamicModel() == DM_STATIC && !renderEntity->noShadow && !renderEntity->noSelfShadow && !renderEntity->weaponDepthHack &&
+			renderEntity->modelDepthHack == 0.0f && renderEntity->customSkin == NULL && renderEntity->customShader == NULL &&
+			renderEntity->suppressShadowInViewID == 0 && renderEntity->suppressShadowInLightID == 0 && renderEntity->joints == NULL )
+	{
+		vEntity->rtShadowModel = model;
+	}
+
 	memcpy( vEntity->modelMatrix, entityDef->modelMatrix, sizeof( vEntity->modelMatrix ) );
 	R_MatrixMultiply( entityDef->modelMatrix, viewDef->worldSpace.modelViewMatrix, vEntity->modelViewMatrix );
 

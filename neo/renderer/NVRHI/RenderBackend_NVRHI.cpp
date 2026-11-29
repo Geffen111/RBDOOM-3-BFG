@@ -204,6 +204,8 @@ void idRenderBackend::Init()
 	dlssPass = nullptr;
 	dlssWasActive = false;
 	viewUpscaledToWindow = false;
+	rtScene = nullptr;
+	rtShadowsActive = false;
 
 	// Maximum resolution of one tile within tiled shadow map. Resolution must be power of two and
 	// square, since quad-tree for managing tiles will not work correctly otherwise. Furthermore
@@ -282,6 +284,12 @@ void idRenderBackend::Shutdown()
 	{
 		delete dlssPass;
 		dlssPass = nullptr;
+	}
+
+	if( rtScene )
+	{
+		delete rtScene;
+		rtScene = nullptr;
 	}
 
 	// Delete all renderpass resources
@@ -1159,7 +1167,7 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			}
 		}
 	}
-	else if( type == BINDING_LAYOUT_DRAW_INTERACTION_SM )
+	else if( type == BINDING_LAYOUT_DRAW_INTERACTION_SM || type == BINDING_LAYOUT_DRAW_INTERACTION_SM_RT )
 	{
 		// renderparms: 0
 		if( desc[0].bindings.empty() )
@@ -1213,6 +1221,21 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			bindings[3].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 6 )->GetTextureID();
 		}
 
+		// ray traced shadow scene: 2
+		if( type == BINDING_LAYOUT_DRAW_INTERACTION_SM_RT || type == BINDING_LAYOUT_DRAW_INTERACTION_SM_RT_SKINNED )
+		{
+			nvrhi::rt::IAccelStruct* tlas = rtScene->GetTLAS();
+			auto& bindings = desc[2].bindings;
+			if( bindings.size() < 5 )
+			{
+				bindings.push_back( nvrhi::BindingSetItem::RayTracingAccelStruct( 7, tlas ) );
+			}
+			else
+			{
+				bindings[4].resourceHandle = tlas;
+			}
+		}
+
 		// samplers: 3
 		if( R_UsePixelatedLook() )
 		{
@@ -1259,7 +1282,7 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			}
 		}
 	}
-	else if( type == BINDING_LAYOUT_DRAW_INTERACTION_SM_SKINNED )
+	else if( type == BINDING_LAYOUT_DRAW_INTERACTION_SM_SKINNED || type == BINDING_LAYOUT_DRAW_INTERACTION_SM_RT_SKINNED )
 	{
 		// renderparms: 0
 		if( desc[0].bindings.empty() )
@@ -1315,6 +1338,21 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			bindings[1].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 4 )->GetTextureID();
 			bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 5 )->GetTextureID();
 			bindings[3].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 6 )->GetTextureID();
+		}
+
+		// ray traced shadow scene: 2
+		if( type == BINDING_LAYOUT_DRAW_INTERACTION_SM_RT || type == BINDING_LAYOUT_DRAW_INTERACTION_SM_RT_SKINNED )
+		{
+			nvrhi::rt::IAccelStruct* tlas = rtScene->GetTLAS();
+			auto& bindings = desc[2].bindings;
+			if( bindings.size() < 5 )
+			{
+				bindings.push_back( nvrhi::BindingSetItem::RayTracingAccelStruct( 7, tlas ) );
+			}
+			else
+			{
+				bindings[4].resourceHandle = tlas;
+			}
 		}
 
 		// samplers: 3
@@ -2144,6 +2182,12 @@ void idRenderBackend::GL_StartFrame()
 	if( r_useDLSS.GetBool() )
 	{
 		dlssPass->Init( deviceManager->GetDevice() );
+	}
+
+	if( !rtScene )
+	{
+		rtScene = new RayTracingScene();
+		rtScene->Init( deviceManager->GetDevice() );
 	}
 }
 

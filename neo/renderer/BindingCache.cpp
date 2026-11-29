@@ -3,6 +3,7 @@
 
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -52,23 +53,22 @@ nvrhi::BindingSetHandle BindingCache::GetCachedBindingSet( const nvrhi::BindingS
 
 	mutex.Lock();
 
+	// compare against the desc the set was requested with, not bindingSet->getDesc(): NVRHI's
+	// wrapping layer hands out wrapper objects for acceleration structures and the backend set
+	// stores the unwrapped pointer, so a set holding a TLAS would never match and a new one
+	// (with new descriptors) would be created on every draw until the descriptor heap is full
 	nvrhi::BindingSetHandle result = nullptr;
 	for( int i = bindingHash.First( hash ); i != -1; i = bindingHash.Next( i ) )
 	{
-		nvrhi::BindingSetHandle bindingSet = bindingSets[i];
-		if( *bindingSet->getDesc() == desc )
+		if( bindingDescs[i] == desc )
 		{
-			result = bindingSet;
+			result = bindingSets[i];
 			break;
 		}
 	}
 
 	mutex.Unlock();
 
-	if( result )
-	{
-		assert( result->getDesc() && *result->getDesc() == desc );
-	}
 
 	return result;
 }
@@ -81,13 +81,16 @@ nvrhi::BindingSetHandle BindingCache::GetOrCreateBindingSet( const nvrhi::Bindin
 
 	mutex.Lock();
 
+	// compare against the desc the set was requested with, not bindingSet->getDesc(): NVRHI's
+	// wrapping layer hands out wrapper objects for acceleration structures and the backend set
+	// stores the unwrapped pointer, so a set holding a TLAS would never match and a new one
+	// (with new descriptors) would be created on every draw until the descriptor heap is full
 	nvrhi::BindingSetHandle result = nullptr;
 	for( int i = bindingHash.First( hash ); i != -1; i = bindingHash.Next( i ) )
 	{
-		nvrhi::BindingSetHandle bindingSet = bindingSets[i];
-		if( *bindingSet->getDesc() == desc )
+		if( bindingDescs[i] == desc )
 		{
-			result = bindingSet;
+			result = bindingSets[i];
 			break;
 		}
 	}
@@ -101,15 +104,12 @@ nvrhi::BindingSetHandle BindingCache::GetOrCreateBindingSet( const nvrhi::Bindin
 		result = device->createBindingSet( desc, layout );
 
 		int entryIndex = bindingSets.Append( result );
+		bindingDescs.Append( desc );
 		bindingHash.Add( hash, entryIndex );
 
 		mutex.Unlock();
 	}
 
-	if( result )
-	{
-		assert( result->getDesc() && *result->getDesc() == desc );
-	}
 
 	return result;
 }
@@ -125,6 +125,7 @@ void BindingCache::Clear()
 		bindingSets[i].Reset();
 	}
 	bindingSets.Clear();
+	bindingDescs.Clear();
 	bindingHash.Clear();
 	mutex.Unlock();
 }

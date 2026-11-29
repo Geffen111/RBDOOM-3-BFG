@@ -30,7 +30,7 @@
 
 function(compile_shaders)
     set(options "")
-    set(oneValueArgs TARGET CONFIG FOLDER DXIL DXBC SPIRV_DXC CFLAGS SHADER_INCLUDE_DIR)
+    set(oneValueArgs TARGET CONFIG FOLDER DXIL DXBC SPIRV_DXC CFLAGS SHADER_INCLUDE_DIR SHADER_MODEL)
     set(multiValueArgs SOURCES)
     cmake_parse_arguments(params "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
@@ -39,6 +39,19 @@ function(compile_shaders)
     endif()
     if (NOT params_CONFIG)
         message(FATAL_ERROR "compile_shaders: CONFIG argument missing")
+    endif()
+
+    # fork: shader model for DXIL and SPIR-V, 6_0 unless a target needs more (6_5 for inline ray queries)
+    if (NOT params_SHADER_MODEL)
+        set(params_SHADER_MODEL 6_0)
+    endif()
+
+    # the shared includes use 'half', which shader model 6.2+ reports as a narrowing conversion,
+    # so only the upstream shader model keeps warnings as errors
+    if (params_SHADER_MODEL STREQUAL "6_0")
+        set(WX_FLAG --WX)
+    else()
+        set(WX_FLAG "")
     endif()
 
     if (NOT params_SHADER_INCLUDE_DIR)
@@ -62,7 +75,7 @@ function(compile_shaders)
         endif()
 
         if (NOT params_CFLAGS)
-            set(CFLAGS $<IF:$<CONFIG:Debug>,--embedPDB,--stripReflection> --shaderModel=6_0 -O3 --WX --matrixRowMajor)
+            set(CFLAGS $<IF:$<CONFIG:Debug>,--embedPDB,--stripReflection> --shaderModel=${params_SHADER_MODEL} -O3 ${WX_FLAG} --matrixRowMajor)
         else()
             set(CFLAGS ${params_CFLAGS})
         endif()
@@ -108,7 +121,7 @@ function(compile_shaders)
         endif()
 
         if (NOT params_CFLAGS)
-			set(CFLAGS $<IF:$<CONFIG:Debug>,--PDB,> --vulkanVersion=1.2 --shaderModel=6_0 -O3 --WX --matrixRowMajor --tRegShift=0 --sRegShift=128 --bRegShift=256 --uRegShift=384)
+			set(CFLAGS $<IF:$<CONFIG:Debug>,--PDB,> --vulkanVersion=1.2 --shaderModel=${params_SHADER_MODEL} -O3 ${WX_FLAG} --matrixRowMajor --tRegShift=0 --sRegShift=128 --bRegShift=256 --uRegShift=384)
         else()
             set(CFLAGS ${params_CFLAGS})
         endif()
@@ -139,7 +152,7 @@ endfunction()
 
 function(compile_shaders_all_platforms)
     set(options "")
-    set(oneValueArgs TARGET CONFIG FOLDER OUTPUT_BASE CFLAGS)
+    set(oneValueArgs TARGET CONFIG FOLDER OUTPUT_BASE CFLAGS SHADER_MODEL SHADER_INCLUDE_DIR)
     set(multiValueArgs SOURCES)
     cmake_parse_arguments(params "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
@@ -157,6 +170,8 @@ function(compile_shaders_all_platforms)
                     CONFIG ${params_CONFIG}
                     FOLDER ${params_FOLDER}
                     CFLAGS ${params_CFLAGS}
+                    SHADER_MODEL ${params_SHADER_MODEL}
+                    SHADER_INCLUDE_DIR ${params_SHADER_INCLUDE_DIR}
                     DXBC ${params_OUTPUT_BASE}/dxbc
                     DXIL ${params_OUTPUT_BASE}/dxil
                     SPIRV_DXC ${params_OUTPUT_BASE}/spirv
