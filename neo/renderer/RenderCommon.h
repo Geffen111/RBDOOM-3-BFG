@@ -1330,6 +1330,9 @@ extern idCVar r_dlssMode;
 extern idCVar r_dlssMipBias;
 extern idCVar r_dlssMipBiasOffset;
 extern idCVar r_dlssPreset;
+extern idCVar r_dlssRR;
+extern idCVar r_dlssRRPreset;
+extern idCVar r_dlssRRShowGuide;
 extern idCVar r_dlssJitterScaleX;
 extern idCVar r_dlssJitterScaleY;
 
@@ -1377,6 +1380,7 @@ bool R_UseTemporalAA();
 bool R_UseObjectMotionVectors();
 
 bool R_UseDLSSUpscaling();
+bool R_UseDLSSRayReconstruction();
 bool R_UseRayTracedShadows();
 void R_GetRenderTargetSize( int& width, int& height );
 int R_GetTAAJitterPhases( const viewDef_t* viewDef );

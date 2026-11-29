@@ -156,6 +156,7 @@ struct globalFramebuffers_t
 	Framebuffer*				ambientOcclusionFBO[MAX_SSAO_BUFFERS];
 	Framebuffer*				csDepthFBO[MAX_HIERARCHICAL_ZBUFFERS];
 	Framebuffer*				geometryBufferFBO;
+	Framebuffer*				geometryBufferRRFBO;		// fork: geometry buffer plus the DLSS Ray Reconstruction guides
 	Framebuffer*				smaaInputFBO;
 	Framebuffer*				smaaEdgesFBO;
 	Framebuffer*				smaaBlendFBO;

@@ -1273,7 +1273,8 @@ if(MSVC)
 		endif()
 		add_custom_command(TARGET ${APP_NAME} POST_BUILD
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NGX_SDK_PATH}/lib/Windows_x86_64/${NGX_DLL_FLAVOUR}/nvngx_dlss.dll" "$<TARGET_FILE_DIR:${APP_NAME}>"
-			COMMENT "Copying nvngx_dlss.dll (${NGX_DLL_FLAVOUR}) next to the executable")
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NGX_SDK_PATH}/lib/Windows_x86_64/${NGX_DLL_FLAVOUR}/nvngx_dlssd.dll" "$<TARGET_FILE_DIR:${APP_NAME}>"
+			COMMENT "Copying nvngx_dlss.dll and nvngx_dlssd.dll (Ray Reconstruction, ${NGX_DLL_FLAVOUR}) next to the executable")
 	endif()
 		
 	# set MSVC default debug directory on executable	

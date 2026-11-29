@@ -419,6 +419,12 @@ enum
 	BUILTIN_AMBIENT_LIGHTING_IBL_PBR,
 	BUILTIN_AMBIENT_LIGHTING_IBL_PBR_SKINNED,
 
+	// fork: geometry buffer with the DLSS Ray Reconstruction guides
+	BUILTIN_GBUFFER_RR,
+	BUILTIN_GBUFFER_RR_SKINNED,
+	BUILTIN_GBUFFER_RR_PBR,
+	BUILTIN_GBUFFER_RR_PBR_SKINNED,
+
 	BUILTIN_AMBIENT_LIGHTGRID_IBL,
 	BUILTIN_AMBIENT_LIGHTGRID_IBL_SKINNED,
 	BUILTIN_AMBIENT_LIGHTGRID_IBL_PBR,
@@ -649,6 +655,12 @@ public:
 	void	BindShader_ImageBasedLightingSkinned_PBR()
 	{
 		BindShader_Builtin( BUILTIN_AMBIENT_LIGHTING_IBL_PBR_SKINNED );
+	}
+
+	// fork: DLSS Ray Reconstruction guide buffers, same layout as the ambient IBL shaders
+	void	BindShader_GeometryBufferRR( bool skinned, bool pbr )
+	{
+		BindShader_Builtin( pbr ? ( skinned ? BUILTIN_GBUFFER_RR_PBR_SKINNED : BUILTIN_GBUFFER_RR_PBR ) : ( skinned ? BUILTIN_GBUFFER_RR_SKINNED : BUILTIN_GBUFFER_RR ) );
 	}
 
 

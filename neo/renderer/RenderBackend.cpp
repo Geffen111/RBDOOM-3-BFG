@@ -1761,6 +1761,13 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 		currentParallaxTexture = heightTexture;
 	}
 
+	// fork: the DLSS Ray Reconstruction geometry buffer draws with the ambient IBL setup above, so it
+	// gets the same textures, matrices and binding layout, but its own shader
+	if( fillingRRGuides && useIBL )
+	{
+		renderProgManager.BindShader_GeometryBufferRR( din->surf->jointCache != 0, specUsage == TD_SPECULAR_PBR_RMAO || specUsage == TD_SPECULAR_PBR_RMAOD );
+	}
+
 	// texture 0 will be the per-surface bump map
 	GL_SelectTexture( INTERACTION_TEXUNIT_BUMP );
 	din->bumpImage->Bind();
@@ -1959,7 +1966,8 @@ void idRenderBackend::RenderInteractions( const drawSurf_t* surfList, const view
 			// ray traced shadows: light radius for soft shadows, and a per-frame noise seed
 			// (a negative radius tells the shader to skip the ray, for r_rtShadowsSkipRays)
 			shadowOffsets[ 0 ].z = rtShadowsActive ? ( r_rtShadowsSkipRays.GetBool() ? -1.0f : r_rtShadowsLightRadius.GetFloat() ) : 0.0f;
-			shadowOffsets[ 0 ].w = float( viewDef->taaFrameCount & 1023 );
+			// DLSS Ray Reconstruction wants uncorrelated white noise: a negative seed selects it
+			shadowOffsets[ 0 ].w = R_UseDLSSRayReconstruction() ? -1.0f - float( viewDef->taaFrameCount & 0xFFFFF ) : float( viewDef->taaFrameCount & 1023 );
 			rtAtlasOffset1 = shadowOffsets[ 1 ];	// .z gets the lit entity's id per surface, see RenderInteractions
 
 			SetVertexParms( RENDERPARM_SHADOW_ATLAS_OFFSET_0, &shadowOffsets[0][0], 6 );
@@ -2394,6 +2402,17 @@ void idRenderBackend::AmbientPass( const drawSurf_t* const* drawSurfs, int numDr
 		commandList->clearTextureFloat( globalImages->gbufferNormalsRoughnessImage->GetTextureHandle(), nvrhi::AllSubresources, nvrhi::Color( 0.0f ) );
 	}
 
+	// fork: DLSS Ray Reconstruction guides, only for the view it resolves. Pixels no opaque
+	// interaction surface covers (sky, emissive-only and translucent surfaces) keep the values the
+	// integration guide recommends for sky: albedo 0.5, no specular, zero normal and roughness.
+	fillingRRGuides = fillGbuffer && R_UseDLSSRayReconstruction() && !viewDef->isSubview && !( viewDef->renderView.rdflags & RDF_IRRADIANCE );
+	if( fillingRRGuides )
+	{
+		commandList->clearTextureFloat( globalImages->rrNormalRoughnessImage->GetTextureHandle(), nvrhi::AllSubresources, nvrhi::Color( 0.0f ) );
+		commandList->clearTextureFloat( globalImages->rrDiffuseAlbedoImage->GetTextureHandle(), nvrhi::AllSubresources, nvrhi::Color( 0.5f, 0.5f, 0.5f, 1.0f ) );
+		commandList->clearTextureFloat( globalImages->rrSpecularAlbedoImage->GetTextureHandle(), nvrhi::AllSubresources, nvrhi::Color( 0.0f ) );
+	}
+
 	// RB: TODO remove this
 	if( !fillGbuffer && r_useSSAO.GetBool() && r_ssaoDebug.GetBool() )
 	{
@@ -2436,7 +2455,14 @@ void idRenderBackend::AmbientPass( const drawSurf_t* const* drawSurfs, int numDr
 
 	if( fillGbuffer )
 	{
-		globalFramebuffers.geometryBufferFBO->Bind();
+		if( fillingRRGuides )
+		{
+			globalFramebuffers.geometryBufferRRFBO->Bind();
+		}
+		else
+		{
+			globalFramebuffers.geometryBufferFBO->Bind();
+		}
 
 		GL_Clear( true, false, false, 0, 0.0f, 0.0f, 0.0f, 1.0f );
 	}
@@ -2503,7 +2529,8 @@ void idRenderBackend::AmbientPass( const drawSurf_t* const* drawSurfs, int numDr
 
 	renderProgManager.SetRenderParm( RENDERPARM_AMBIENT_COLOR, ambientColor.ToFloatPtr() );
 
-	bool useIBL = !fillGbuffer;
+	// the Ray Reconstruction geometry buffer reuses the IBL texture setup, see DrawSingleInteraction
+	bool useIBL = !fillGbuffer || fillingRRGuides;
 
 	// setup renderparms assuming we will be drawing trivial surfaces first
 	RB_SetupForFastPathInteractions( diffuseColor, specularColor );
@@ -2796,6 +2823,12 @@ void idRenderBackend::AmbientPass( const drawSurf_t* const* drawSurfs, int numDr
 	SetFragmentParm( RENDERPARM_ALPHA_TEST, vec4_zero.ToFloatPtr() );
 
 	GL_SelectTexture( 0 );
+
+	if( fillingRRGuides )
+	{
+		rrGuidesWritten = true;
+		fillingRRGuides = false;
+	}
 
 	if( fillGbuffer )
 	{
@@ -5566,6 +5599,30 @@ void idRenderBackend::TemporalAAPass( const viewDef_t* _viewDef )
 		dlssParams.reset = !prevViewsValid;
 		dlssParams.preset = r_dlssPreset.GetInteger();
 
+		// DLSS Ray Reconstruction, when the geometry buffer pass wrote its guides for this view
+		if( R_UseDLSSRayReconstruction() && rrGuidesWritten )
+		{
+			dlssParams.rayReconstruction = true;
+			dlssParams.normalRoughness = globalImages->rrNormalRoughnessImage->GetTextureHandle();
+			dlssParams.diffuseAlbedo = globalImages->rrDiffuseAlbedoImage->GetTextureHandle();
+			dlssParams.specularAlbedo = globalImages->rrSpecularAlbedoImage->GetTextureHandle();
+			dlssParams.rrPreset = r_dlssRRPreset.GetInteger();
+
+			// debug: show a guide, stretched to the window like a view DLSS did not upscale
+			if( r_dlssRRShowGuide.GetInteger() > 0 )
+			{
+				idImage* guides[3] = { globalImages->rrNormalRoughnessImage, globalImages->rrDiffuseAlbedoImage, globalImages->rrSpecularAlbedoImage };
+				StretchViewToWindow( _viewDef, guides[Min( r_dlssRRShowGuide.GetInteger(), 3 ) - 1]->GetTextureHandle() );
+				rrGuidesWritten = false;
+				prevViewsValid = false;
+
+				renderLog.CloseBlock();
+				renderLog.CloseMainBlock();
+				return;
+			}
+		}
+		rrGuidesWritten = false;
+
 		renderLog.OpenBlock( "Render_DLSS" );
 		const bool done = dlssPass->Render( commandList, dlssParams );
 		renderLog.CloseBlock();
@@ -5612,9 +5669,12 @@ _taaResolved, for views DLSS did not upscale (DLSS failed this frame, or a view 
 TAA resolve such as an RDF_NOAMBIENT GUI render) while the render targets are DLSS sized.
 ==================
 */
-void idRenderBackend::StretchViewToWindow( const viewDef_t* _viewDef )
+void idRenderBackend::StretchViewToWindow( const viewDef_t* _viewDef, nvrhi::ITexture* source )
 {
-	nvrhi::ITexture* source = globalImages->currentRenderHDRImage->GetTextureHandle();
+	if( source == nullptr )
+	{
+		source = globalImages->currentRenderHDRImage->GetTextureHandle();
+	}
 	const nvrhi::TextureDesc& desc = source->getDesc();
 	if( desc.sampleCount > 1 )
 	{

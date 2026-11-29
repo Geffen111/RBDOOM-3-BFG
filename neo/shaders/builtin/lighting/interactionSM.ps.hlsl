@@ -84,7 +84,28 @@ float InterleavedGradientNoise( float2 pixel, float frame )
 	return frac( 52.9829189 * frac( dot( pixel, float2( 0.06711056, 0.00583715 ) ) ) );
 }
 
-// 1 = lit, 0 = a ray traced caster lies between the surface and the light
+// PCG hash (Jarzynski and Olano, "Hash Functions for GPU Rendering", JCGT 2020)
+uint PcgHash( uint v )
+{
+	uint state = v * 747796405u + 2891336453u;
+	uint word = ( ( state >> ( ( state >> 28u ) + 4u ) ) ^ state ) * 277803737u;
+	return ( word >> 22u ) ^ word;
+}
+
+// independent white noise per pixel, frame and light, as DLSS Ray Reconstruction requires:
+// a screen space pattern like interleaved gradient noise correlates neighbouring pixels
+float2 WhiteNoise2( float2 pixel, uint frame, float3 lightPosition )
+{
+	uint seed = PcgHash( asuint( lightPosition.x ) ^ PcgHash( asuint( lightPosition.y ) ^ PcgHash( asuint( lightPosition.z ) ) ) );
+	seed = PcgHash( seed ^ PcgHash( frame ) );
+	seed = PcgHash( seed ^ PcgHash( uint( pixel.x ) + PcgHash( uint( pixel.y ) ) ) );
+	uint second = PcgHash( seed );
+	return float2( seed >> 8, second >> 8 ) * ( 1.0 / 16777216.0 );
+}
+
+// 1 = lit, 0 = a ray traced caster lies between the surface and the light.
+// frame >= 0 is the TAA frame and picks interleaved gradient noise, which TAA averages well;
+// frame < 0 is -1 - frame index under DLSS Ray Reconstruction and picks white noise.
 float RayTracedShadow( float3 worldPosition, float3 lightPosition, float lightRadius, float2 pixel, float frame, uint receiverEntity )
 {
 	if( lightRadius < 0.0 )
@@ -96,12 +117,21 @@ float RayTracedShadow( float3 worldPosition, float3 lightPosition, float lightRa
 
 	if( lightRadius > 0.0 )
 	{
-		// aim at a random point of a disk around the light for a soft penumbra; TAA or DLSS average the noise
+		// aim at a random point of a disk around the light for a soft penumbra; TAA, DLSS or DLSS-RR average the noise
 		float3 axis = normalize( toLight );
 		float3 tangent = normalize( abs( axis.z ) < 0.99 ? cross( axis, float3( 0.0, 0.0, 1.0 ) ) : cross( axis, float3( 1.0, 0.0, 0.0 ) ) );
 		float3 bitangent = cross( axis, tangent );
-		float radius = lightRadius * sqrt( InterleavedGradientNoise( pixel, frame ) );
-		float angle = 6.2831853 * InterleavedGradientNoise( pixel.yx + 17.0, frame );
+		float2 xi;
+		if( frame < 0.0 )
+		{
+			xi = WhiteNoise2( pixel, uint( -1.0 - frame ), lightPosition );
+		}
+		else
+		{
+			xi = float2( InterleavedGradientNoise( pixel, frame ), InterleavedGradientNoise( pixel.yx + 17.0, frame ) );
+		}
+		float radius = lightRadius * sqrt( xi.x );
+		float angle = 6.2831853 * xi.y;
 		toLight += ( tangent * cos( angle ) + bitangent * sin( angle ) ) * radius;
 	}
 

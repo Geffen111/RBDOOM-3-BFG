@@ -41,6 +41,7 @@ const char* DLSSPass::GetModeName( int mode )
 // The NVIDIA NGX SDK is not part of this repository. This include resolves to the
 // user's own copy of the SDK via NGX_SDK_PATH (see neo/CMakeLists.txt, option USE_NGX).
 #include <nvsdk_ngx_helpers.h>
+#include <nvsdk_ngx_helpers_dlssd_d3d.h>
 
 // GUID-like project id for NVSDK_NGX_ENGINE_TYPE_CUSTOM, generated once for this fork
 static const char* DLSS_PROJECT_ID = "be5cef67-96bf-4fc7-8699-90fc37d8a0cb";
@@ -88,15 +89,20 @@ struct DLSSPass::Impl
 	bool					available = false;
 	idStr					status = "not initialised";
 
+	bool					rrAvailable = false;
+	idStr					rrStatus = "not initialised";
+
 	int						featureRenderWidth = 0;
 	int						featureRenderHeight = 0;
 	int						featureOutputWidth = 0;
 	int						featureOutputHeight = 0;
 	int						featureMode = -1;
 	int						featurePreset = -1;
+	bool					featureRR = false;
 
 	// last optimal settings query, so the per-frame call is free
 	int						optimalMode = -1;
+	bool					optimalRR = false;
 	int						optimalOutputWidth = 0;
 	int						optimalOutputHeight = 0;
 	int						optimalRenderWidth = 0;
@@ -205,6 +211,26 @@ bool DLSSPass::Init( nvrhi::IDevice* device )
 	impl->available = true;
 	impl->status = "ready";
 	common->Printf( "DLSS: NGX initialised, DLSS available\n" );
+
+	// Ray Reconstruction is a separate feature with its own DLL, nvngx_dlssd.dll
+	int rrAvailable = 0;
+	result = NVSDK_NGX_Parameter_GetI( impl->params, NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, &rrAvailable );
+	if( NVSDK_NGX_SUCCEED( result ) && rrAvailable )
+	{
+		impl->rrAvailable = true;
+		impl->rrStatus = "ready";
+		common->Printf( "DLSS: Ray Reconstruction available\n" );
+	}
+	else
+	{
+		int needsDriver = 0;
+		int initResult = 0;
+		NVSDK_NGX_Parameter_GetI( impl->params, NVSDK_NGX_Parameter_SuperSamplingDenoising_NeedsUpdatedDriver, &needsDriver );
+		NVSDK_NGX_Parameter_GetI( impl->params, NVSDK_NGX_Parameter_SuperSamplingDenoising_FeatureInitResult, &initResult );
+		impl->rrStatus = va( "Ray Reconstruction not available%s (feature init result %s; is nvngx_dlssd.dll next to the exe?)",
+							 needsDriver ? ", driver update required" : "", NGXResultToString( ( NVSDK_NGX_Result )initResult ).c_str() );
+		common->Printf( "DLSS: %s\n", impl->rrStatus.c_str() );
+	}
 	return true;
 }
 
@@ -228,8 +254,10 @@ void DLSSPass::Shutdown()
 	}
 
 	impl->available = false;
+	impl->rrAvailable = false;
 	impl->initAttempted = false;
 	impl->status = "shut down";
+	impl->rrStatus = "shut down";
 }
 
 void DLSSPass::ReleaseFeature()
@@ -250,7 +278,17 @@ const char* DLSSPass::GetStatus() const
 	return impl->status.c_str();
 }
 
-bool DLSSPass::GetOptimalRenderSize( int mode, int outputWidth, int outputHeight, int& renderWidth, int& renderHeight )
+bool DLSSPass::IsRayReconstructionAvailable() const
+{
+	return impl->available && impl->rrAvailable;
+}
+
+const char* DLSSPass::GetRayReconstructionStatus() const
+{
+	return impl->available ? impl->rrStatus.c_str() : impl->status.c_str();
+}
+
+bool DLSSPass::GetOptimalRenderSize( int mode, int outputWidth, int outputHeight, int& renderWidth, int& renderHeight, bool rayReconstruction )
 {
 	renderWidth = outputWidth;
 	renderHeight = outputHeight;
@@ -260,14 +298,27 @@ bool DLSSPass::GetOptimalRenderSize( int mode, int outputWidth, int outputHeight
 		return impl->available;
 	}
 
-	if( impl->optimalMode != mode || impl->optimalOutputWidth != outputWidth || impl->optimalOutputHeight != outputHeight )
+	rayReconstruction = rayReconstruction && impl->rrAvailable;
+
+	if( impl->optimalMode != mode || impl->optimalRR != rayReconstruction || impl->optimalOutputWidth != outputWidth || impl->optimalOutputHeight != outputHeight )
 	{
 		unsigned int optimalWidth = 0, optimalHeight = 0, maxWidth = 0, maxHeight = 0, minWidth = 0, minHeight = 0;
 		float sharpness = 0.0f;
-		NVSDK_NGX_Result result = NGX_DLSS_GET_OPTIMAL_SETTINGS( impl->params, outputWidth, outputHeight, DLSSModeToPerfQuality( mode ),
-								  &optimalWidth, &optimalHeight, &maxWidth, &maxHeight, &minWidth, &minHeight, &sharpness );
+		NVSDK_NGX_Result result;
+		if( rayReconstruction )
+		{
+			// the sharpness output must be ignored for Ray Reconstruction
+			result = NGX_DLSSD_GET_OPTIMAL_SETTINGS( impl->params, outputWidth, outputHeight, DLSSModeToPerfQuality( mode ),
+					 &optimalWidth, &optimalHeight, &maxWidth, &maxHeight, &minWidth, &minHeight, &sharpness );
+		}
+		else
+		{
+			result = NGX_DLSS_GET_OPTIMAL_SETTINGS( impl->params, outputWidth, outputHeight, DLSSModeToPerfQuality( mode ),
+					 &optimalWidth, &optimalHeight, &maxWidth, &maxHeight, &minWidth, &minHeight, &sharpness );
+		}
 
 		impl->optimalMode = mode;
+		impl->optimalRR = rayReconstruction;
 		impl->optimalOutputWidth = outputWidth;
 		impl->optimalOutputHeight = outputHeight;
 
@@ -284,7 +335,7 @@ bool DLSSPass::GetOptimalRenderSize( int mode, int outputWidth, int outputHeight
 		{
 			impl->optimalRenderWidth = optimalWidth;
 			impl->optimalRenderHeight = optimalHeight;
-			common->Printf( "DLSS: %s at %dx%d renders %dx%d (dynamic range %dx%d .. %dx%d)\n", GetModeName( mode ), outputWidth, outputHeight,
+			common->Printf( "DLSS%s: %s at %dx%d renders %dx%d (dynamic range %dx%d .. %dx%d)\n", rayReconstruction ? " RR" : "", GetModeName( mode ), outputWidth, outputHeight,
 							optimalWidth, optimalHeight, minWidth, minHeight, maxWidth, maxHeight );
 		}
 	}
@@ -328,35 +379,75 @@ bool DLSSPass::Render( nvrhi::ICommandList* commandList, const DLSSRenderParams&
 		return false;
 	}
 
-	bool reset = p.reset;
+	const bool rayReconstruction = p.rayReconstruction;
+	if( rayReconstruction )
+	{
+		if( !impl->rrAvailable || !p.normalRoughness || !p.diffuseAlbedo || !p.specularAlbedo ||
+				!TextureCovers( p.normalRoughness, p.renderWidth, p.renderHeight ) || !TextureCovers( p.diffuseAlbedo, p.renderWidth, p.renderHeight ) ||
+				!TextureCovers( p.specularAlbedo, p.renderWidth, p.renderHeight ) )
+		{
+			return false;
+		}
+	}
 
-	if( !impl->feature || impl->featureRenderWidth != p.renderWidth || impl->featureRenderHeight != p.renderHeight ||
+	bool reset = p.reset;
+	const int preset = rayReconstruction ? p.rrPreset : p.preset;
+
+	if( !impl->feature || impl->featureRR != rayReconstruction || impl->featureRenderWidth != p.renderWidth || impl->featureRenderHeight != p.renderHeight ||
 			impl->featureOutputWidth != p.outputWidth || impl->featureOutputHeight != p.outputHeight ||
-			impl->featureMode != p.mode || impl->featurePreset != p.preset )
+			impl->featureMode != p.mode || impl->featurePreset != preset )
 	{
 		impl->ReleaseFeature();
 
-		// DLSS picks the preset hint that matches the quality mode, so set them all
-		const unsigned int preset = ( unsigned int )Max( p.preset, 0 );
-		NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, preset );
-		NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality, preset );
-		NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced, preset );
-		NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance, preset );
-		NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance, preset );
-
-		NVSDK_NGX_DLSS_Create_Params createParams = {};
-		createParams.Feature.InWidth = p.renderWidth;
-		createParams.Feature.InHeight = p.renderHeight;
-		createParams.Feature.InTargetWidth = p.outputWidth;
-		createParams.Feature.InTargetHeight = p.outputHeight;
-		createParams.Feature.InPerfQualityValue = DLSSModeToPerfQuality( p.mode );
-
 		// colour is linear HDR (before tonemapping), motion vectors are at render resolution and
 		// computed from unjittered matrices, depth is standard 0 = near .. 1 = far
-		createParams.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
-		createParams.InEnableOutputSubrects = false;
+		NVSDK_NGX_Result result;
+		if( rayReconstruction )
+		{
+			// the preset hint is per quality mode, so set them all
+			const unsigned int rrPreset = ( unsigned int )Max( preset, 0 );
+			NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_DLAA, rrPreset );
+			NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Quality, rrPreset );
+			NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Balanced, rrPreset );
+			NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Performance, rrPreset );
+			NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraPerformance, rrPreset );
 
-		NVSDK_NGX_Result result = NGX_D3D12_CREATE_DLSS_EXT( d3dCommandList, 1, 1, &impl->feature, impl->params, &createParams );
+			NVSDK_NGX_DLSSD_Create_Params createParams = {};
+			createParams.InDenoiseMode = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
+			createParams.InRoughnessMode = NVSDK_NGX_DLSS_Roughness_Mode_Packed;	// roughness in normals.w
+			createParams.InUseHWDepth = NVSDK_NGX_DLSS_Depth_Type_HW;
+			createParams.InWidth = p.renderWidth;
+			createParams.InHeight = p.renderHeight;
+			createParams.InTargetWidth = p.outputWidth;
+			createParams.InTargetHeight = p.outputHeight;
+			createParams.InPerfQualityValue = DLSSModeToPerfQuality( p.mode );
+			// Ray Reconstruction has no exposure handling, so no auto exposure flag
+			createParams.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
+			createParams.InEnableOutputSubrects = false;
+
+			result = NGX_D3D12_CREATE_DLSSD_EXT( d3dCommandList, 1, 1, &impl->feature, impl->params, &createParams );
+		}
+		else
+		{
+			// DLSS picks the preset hint that matches the quality mode, so set them all
+			const unsigned int srPreset = ( unsigned int )Max( preset, 0 );
+			NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, srPreset );
+			NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality, srPreset );
+			NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced, srPreset );
+			NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance, srPreset );
+			NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance, srPreset );
+
+			NVSDK_NGX_DLSS_Create_Params createParams = {};
+			createParams.Feature.InWidth = p.renderWidth;
+			createParams.Feature.InHeight = p.renderHeight;
+			createParams.Feature.InTargetWidth = p.outputWidth;
+			createParams.Feature.InTargetHeight = p.outputHeight;
+			createParams.Feature.InPerfQualityValue = DLSSModeToPerfQuality( p.mode );
+			createParams.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
+			createParams.InEnableOutputSubrects = false;
+
+			result = NGX_D3D12_CREATE_DLSS_EXT( d3dCommandList, 1, 1, &impl->feature, impl->params, &createParams );
+		}
 
 		// NGX records its own state on the native command list
 		commandList->clearState();
@@ -364,20 +455,31 @@ bool DLSSPass::Render( nvrhi::ICommandList* commandList, const DLSSRenderParams&
 		if( NVSDK_NGX_FAILED( result ) )
 		{
 			impl->feature = nullptr;
-			impl->Fail( "DLSS feature creation", result );
+			if( rayReconstruction )
+			{
+				// keep DLSS SR usable: only Ray Reconstruction is switched off
+				impl->rrStatus = va( "Ray Reconstruction feature creation failed: %s", NGXResultToString( result ).c_str() );
+				common->Warning( "DLSS: %s", impl->rrStatus.c_str() );
+				impl->rrAvailable = false;
+			}
+			else
+			{
+				impl->Fail( "DLSS feature creation", result );
+			}
 			return false;
 		}
 
+		impl->featureRR = rayReconstruction;
 		impl->featureRenderWidth = p.renderWidth;
 		impl->featureRenderHeight = p.renderHeight;
 		impl->featureOutputWidth = p.outputWidth;
 		impl->featureOutputHeight = p.outputHeight;
 		impl->featureMode = p.mode;
-		impl->featurePreset = p.preset;
+		impl->featurePreset = preset;
 		reset = true;
 
-		common->Printf( "DLSS: created %s feature %dx%d -> %dx%d, preset %d\n", GetModeName( p.mode ), p.renderWidth, p.renderHeight,
-						p.outputWidth, p.outputHeight, p.preset );
+		common->Printf( "DLSS: created %s%s feature %dx%d -> %dx%d, preset %d\n", rayReconstruction ? "Ray Reconstruction " : "", GetModeName( p.mode ),
+						p.renderWidth, p.renderHeight, p.outputWidth, p.outputHeight, preset );
 	}
 
 	// DLSS expects its inputs readable by a compute shader and the output in UAV state,
@@ -385,29 +487,75 @@ bool DLSSPass::Render( nvrhi::ICommandList* commandList, const DLSSRenderParams&
 	commandList->setTextureState( p.color, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource );
 	commandList->setTextureState( p.depth, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource );
 	commandList->setTextureState( p.motionVectors, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource );
+	if( rayReconstruction )
+	{
+		commandList->setTextureState( p.normalRoughness, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource );
+		commandList->setTextureState( p.diffuseAlbedo, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource );
+		commandList->setTextureState( p.specularAlbedo, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource );
+	}
 	commandList->setTextureState( p.output, nvrhi::AllSubresources, nvrhi::ResourceStates::UnorderedAccess );
 	commandList->commitBarriers();
 
-	NVSDK_NGX_D3D12_DLSS_Eval_Params evalParams = {};
-	evalParams.Feature.pInColor = static_cast<ID3D12Resource*>( p.color->getNativeObject( nvrhi::ObjectTypes::D3D12_Resource ).pointer );
-	evalParams.Feature.pInOutput = static_cast<ID3D12Resource*>( p.output->getNativeObject( nvrhi::ObjectTypes::D3D12_Resource ).pointer );
-	evalParams.pInDepth = static_cast<ID3D12Resource*>( p.depth->getNativeObject( nvrhi::ObjectTypes::D3D12_Resource ).pointer );
-	evalParams.pInMotionVectors = static_cast<ID3D12Resource*>( p.motionVectors->getNativeObject( nvrhi::ObjectTypes::D3D12_Resource ).pointer );
-	evalParams.InJitterOffsetX = p.jitterX;
-	evalParams.InJitterOffsetY = p.jitterY;
-	evalParams.InRenderSubrectDimensions.Width = p.renderWidth;
-	evalParams.InRenderSubrectDimensions.Height = p.renderHeight;
-	evalParams.InReset = reset ? 1 : 0;
-	evalParams.InMVScaleX = 1.0f;
-	evalParams.InMVScaleY = 1.0f;
+	auto native = []( nvrhi::ITexture * texture )
+	{
+		return static_cast<ID3D12Resource*>( texture->getNativeObject( nvrhi::ObjectTypes::D3D12_Resource ).pointer );
+	};
 
-	NVSDK_NGX_Result result = NGX_D3D12_EVALUATE_DLSS_EXT( d3dCommandList, impl->feature, impl->params, &evalParams );
+	NVSDK_NGX_Result result;
+	if( rayReconstruction )
+	{
+		NVSDK_NGX_D3D12_DLSSD_Eval_Params evalParams = {};
+		evalParams.pInColor = native( p.color );
+		evalParams.pInOutput = native( p.output );
+		evalParams.pInDepth = native( p.depth );
+		evalParams.pInMotionVectors = native( p.motionVectors );
+		evalParams.pInNormals = native( p.normalRoughness );
+		evalParams.pInRoughness = native( p.normalRoughness );
+		evalParams.pInDiffuseAlbedo = native( p.diffuseAlbedo );
+		evalParams.pInSpecularAlbedo = native( p.specularAlbedo );
+		evalParams.InJitterOffsetX = p.jitterX;
+		evalParams.InJitterOffsetY = p.jitterY;
+		evalParams.InRenderSubrectDimensions.Width = p.renderWidth;
+		evalParams.InRenderSubrectDimensions.Height = p.renderHeight;
+		evalParams.InReset = reset ? 1 : 0;
+		evalParams.InMVScaleX = 1.0f;
+		evalParams.InMVScaleY = 1.0f;
+		evalParams.InFrameTimeDeltaInMsec = p.frameTimeMs;
+
+		result = NGX_D3D12_EVALUATE_DLSSD_EXT( d3dCommandList, impl->feature, impl->params, &evalParams );
+	}
+	else
+	{
+		NVSDK_NGX_D3D12_DLSS_Eval_Params evalParams = {};
+		evalParams.Feature.pInColor = native( p.color );
+		evalParams.Feature.pInOutput = native( p.output );
+		evalParams.pInDepth = native( p.depth );
+		evalParams.pInMotionVectors = native( p.motionVectors );
+		evalParams.InJitterOffsetX = p.jitterX;
+		evalParams.InJitterOffsetY = p.jitterY;
+		evalParams.InRenderSubrectDimensions.Width = p.renderWidth;
+		evalParams.InRenderSubrectDimensions.Height = p.renderHeight;
+		evalParams.InReset = reset ? 1 : 0;
+		evalParams.InMVScaleX = 1.0f;
+		evalParams.InMVScaleY = 1.0f;
+
+		result = NGX_D3D12_EVALUATE_DLSS_EXT( d3dCommandList, impl->feature, impl->params, &evalParams );
+	}
 
 	commandList->clearState();
 
 	if( NVSDK_NGX_FAILED( result ) )
 	{
-		impl->Fail( "DLSS evaluate", result );
+		if( rayReconstruction )
+		{
+			impl->rrStatus = va( "Ray Reconstruction evaluate failed: %s", NGXResultToString( result ).c_str() );
+			common->Warning( "DLSS: %s", impl->rrStatus.c_str() );
+			impl->rrAvailable = false;
+		}
+		else
+		{
+			impl->Fail( "DLSS evaluate", result );
+		}
 		impl->ReleaseFeature();
 		return false;
 	}
@@ -458,7 +606,17 @@ const char* DLSSPass::GetStatus() const
 	return "this build was compiled without DLSS (configure CMake with -DUSE_NGX=ON -DNGX_SDK_PATH=<your DLSS SDK>)";
 }
 
-bool DLSSPass::GetOptimalRenderSize( int mode, int outputWidth, int outputHeight, int& renderWidth, int& renderHeight )
+bool DLSSPass::IsRayReconstructionAvailable() const
+{
+	return false;
+}
+
+const char* DLSSPass::GetRayReconstructionStatus() const
+{
+	return GetStatus();
+}
+
+bool DLSSPass::GetOptimalRenderSize( int mode, int outputWidth, int outputHeight, int& renderWidth, int& renderHeight, bool rayReconstruction )
 {
 	renderWidth = outputWidth;
 	renderHeight = outputHeight;

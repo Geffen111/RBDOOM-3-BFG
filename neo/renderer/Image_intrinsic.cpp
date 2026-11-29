@@ -385,6 +385,14 @@ static void R_GeometryBufferImage_ResRender( idImage* image, nvrhi::ICommandList
 	image->GenerateImage( NULL, width, height, TF_LINEAR, TR_CLAMP, TD_RGBA16F, nullptr, true, false, sampleCount );
 }
 
+// fork: DLSS Ray Reconstruction guide buffers, render resolution like the geometry buffer
+static void R_GuideAlbedoImage_ResRender( idImage* image, nvrhi::ICommandList* commandList )
+{
+	int width, height;
+	R_GetRenderTargetSize( width, height );
+	image->GenerateImage( NULL, width, height, TF_LINEAR, TR_CLAMP, TD_LOOKUP_TABLE_RGBA, nullptr, true, false, R_GetMSAASamples() );
+}
+
 static void R_SSAOImage_ResHalf( idImage* image, nvrhi::ICommandList* commandList )
 {
 	image->GenerateImage( NULL, renderSystem->GetWidth() / 2, renderSystem->GetHeight() / 2, TF_LINEAR, TR_CLAMP, TD_LOOKUP_TABLE_RGBA, nullptr, true );
@@ -1153,6 +1161,9 @@ void idImageManager::CreateIntrinsicImages()
 	smaaBlendImage = globalImages->ImageFromFunction( "_smaaBlend", R_SMAAImage_ResNative );
 
 	gbufferNormalsRoughnessImage = ImageFromFunction( "_currentNormals", R_GeometryBufferImage_ResRender );
+	rrNormalRoughnessImage = ImageFromFunction( "_rrNormalRoughness", R_GeometryBufferImage_ResRender );
+	rrDiffuseAlbedoImage = ImageFromFunction( "_rrDiffuseAlbedo", R_GuideAlbedoImage_ResRender );
+	rrSpecularAlbedoImage = ImageFromFunction( "_rrSpecularAlbedo", R_GuideAlbedoImage_ResRender );
 
 	ambientOcclusionImage[0] = ImageFromFunction( "_ao0", R_AmbientOcclusionImage_ResRender );
 	ambientOcclusionImage[1] = ImageFromFunction( "_ao1", R_AmbientOcclusionImage_ResRender );

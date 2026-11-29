@@ -110,7 +110,7 @@ void Framebuffer::CheckFramebuffers()
 	if( R_UseDLSSUpscaling() )
 	{
 		int width, height;
-		if( backEnd.GetDLSSPass()->GetOptimalRenderSize( r_dlssMode.GetInteger(), tr.GetWidth(), tr.GetHeight(), width, height ) &&
+		if( backEnd.GetDLSSPass()->GetOptimalRenderSize( r_dlssMode.GetInteger(), tr.GetWidth(), tr.GetHeight(), width, height, R_UseDLSSRayReconstruction() ) &&
 				( width < tr.GetWidth() || height < tr.GetHeight() ) )
 		{
 			dlssWidth = width;
@@ -247,6 +247,14 @@ void Framebuffer::ResizeFramebuffers( bool reloadImages )
 			.addColorAttachment( globalImages->gbufferNormalsRoughnessImage->texture )
 			.setDepthAttachment( globalImages->currentDepthImage->texture ) );
 
+	globalFramebuffers.geometryBufferRRFBO = new Framebuffer( "_gbufferRR",
+			nvrhi::FramebufferDesc()
+			.addColorAttachment( globalImages->gbufferNormalsRoughnessImage->texture )
+			.addColorAttachment( globalImages->rrNormalRoughnessImage->texture )
+			.addColorAttachment( globalImages->rrDiffuseAlbedoImage->texture )
+			.addColorAttachment( globalImages->rrSpecularAlbedoImage->texture )
+			.setDepthAttachment( globalImages->currentDepthImage->texture ) );
+
 	globalFramebuffers.smaaInputFBO = new Framebuffer( "_smaaInput",
 			nvrhi::FramebufferDesc()
 			.addColorAttachment( globalImages->smaaInputImage->texture ) );
@@ -292,6 +300,9 @@ void Framebuffer::ReloadImages()
 	}
 	globalImages->hierarchicalZbufferImage->Reload( false, backEnd.commandList );
 	globalImages->gbufferNormalsRoughnessImage->Reload( false, backEnd.commandList );
+	globalImages->rrNormalRoughnessImage->Reload( false, backEnd.commandList );
+	globalImages->rrDiffuseAlbedoImage->Reload( false, backEnd.commandList );
+	globalImages->rrSpecularAlbedoImage->Reload( false, backEnd.commandList );
 	globalImages->taaMotionVectorsImage->Reload( false, backEnd.commandList );
 	globalImages->taaFeedback1Image->Reload( false, backEnd.commandList );
 	globalImages->taaFeedback2Image->Reload( false, backEnd.commandList );

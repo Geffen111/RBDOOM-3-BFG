@@ -35,6 +35,10 @@ DLSSPass
 Optional NVIDIA DLSS in place of the engine's TAA resolve: DLAA at native resolution, or
 super resolution from a lower render resolution up to the window size.
 
+DLSS Ray Reconstruction (DLSS-RR) is the same pass with a denoiser in front: it takes the noisy
+ray traced image plus guide buffers (normals, roughness, diffuse and specular albedo) and replaces
+super resolution while it is on, in the same quality modes.
+
 This header deliberately declares no NVIDIA types. The NGX SDK is not part of this
 repository: it is only included by DLSSPass.cpp, and only when the engine is built with
 USE_NGX=ON and NGX_SDK_PATH pointing at the user's own copy of the SDK. Without it the
@@ -62,6 +66,14 @@ struct DLSSRenderParams
 	bool				reset = false;				// history is invalid (first frame, level load, camera cut)
 	int					mode = 0;					// DLSSMode
 	int					preset = 0;					// 0 = DLSS default, otherwise NVSDK_NGX_DLSS_Hint_Render_Preset value
+
+	// Ray Reconstruction instead of super resolution. The guides are at render resolution.
+	bool				rayReconstruction = false;
+	nvrhi::ITexture*	normalRoughness = nullptr;	// world space normal in xyz, linear roughness in w
+	nvrhi::ITexture*	diffuseAlbedo = nullptr;
+	nvrhi::ITexture*	specularAlbedo = nullptr;
+	int					rrPreset = 0;				// 0 = default, otherwise NVSDK_NGX_RayReconstruction_Hint_Render_Preset value
+	float				frameTimeMs = 0.0f;
 };
 
 // r_dlssMode values
@@ -94,12 +106,16 @@ public:
 	bool				IsAvailable() const;
 	const char*			GetStatus() const;
 
+	// DLSS Ray Reconstruction: nvngx_dlssd.dll next to the exe and a driver that supports it
+	bool				IsRayReconstructionAvailable() const;
+	const char*			GetRayReconstructionStatus() const;
+
 	static const char*	GetModeName( int mode );
 
 	// the render size NVIDIA recommends for this output size and mode (DLAA: the output size).
 	// Asks NGX, which shares state with Render(), so only call it while no frame is being recorded.
 	// Returns false and leaves the output size if DLSS is unavailable.
-	bool				GetOptimalRenderSize( int mode, int outputWidth, int outputHeight, int& renderWidth, int& renderHeight );
+	bool				GetOptimalRenderSize( int mode, int outputWidth, int outputHeight, int& renderWidth, int& renderHeight, bool rayReconstruction = false );
 
 	// records DLSS into commandList; returns false (and records nothing) if DLSS could not run,
 	// in which case the caller falls back to TAA for this frame

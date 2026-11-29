@@ -13,6 +13,7 @@ The upstream readme follows unchanged after this section.
 | Per-object motion vectors | Done. Tested on DX12 and Vulkan. |
 | DLAA through NVIDIA NGX | Working on DX12, in builds made with your own DLSS SDK. Vulkan not yet. |
 | DLSS super resolution | Working on DX12 (Quality, Balanced, Performance, Ultra Performance). Vulkan not yet. |
+| DLSS Ray Reconstruction | Working on DX12 in every DLSS mode, denoising soft ray-traced shadows. Not in the settings menu yet. Vulkan not yet. |
 | Ray-traced shadows | Working on DX12 for the world, movers and skinned characters. Alpha-tested static surfaces (grates) still use shadow maps. |
 | Volumetric lighting and fog | Working on DX12. Vulkan compiled but not yet tested. |
 | Parallax occlusion mapping | Working on DX12, with height maps derived from normal maps. Vulkan compiled but not yet tested. |
@@ -116,6 +117,54 @@ Doom 3 is light enough that rendering the scene at 4K takes under 2 ms on this c
 
 Not done yet: Vulkan, and testing the effects that copy the screen after the 3D view (the berserk and hell-time screen effects).
 
+## DLSS Ray Reconstruction
+
+DLSS Ray Reconstruction (RR) is NVIDIA's denoiser and upscaler in one network. With `r_dlssRR 1` it takes the place of DLSS super resolution or DLAA, in whichever `r_dlssMode` is set, so soft ray-traced shadows (`r_rtShadowsLightRadius` above 0) come out clean instead of grainy. It needs `r_useDLSS 1` and `nvngx_dlssd.dll` next to the exe; the build copies it from the SDK with `nvngx_dlss.dll`.
+
+RR needs guide buffers that describe the surfaces, so it can tell noise from texture detail. RBDOOM-3-BFG renders forward and had only a normals buffer, so while RR is on, the geometry buffer pass draws with `gbuffer_rr.ps.hlsl` into three more render-size targets:
+
+- `_rrNormalRoughness`: world space shading normal, with linear roughness in alpha (NVIDIA's packed mode).
+- `_rrDiffuseAlbedo`: diffuse albedo.
+- `_rrSpecularAlbedo`: specular albedo, computed with the formula in the appendix of NVIDIA's RR integration guide.
+
+The shader uses the ambient IBL pass's vertex shader, binding layout and material decode. It reads the same textures, texture matrices and parallax offset, and turns PBR and legacy Doom 3 specular maps into roughness the same way the lighting does. It also writes `_currentNormals` exactly as the normal geometry buffer shader does, so SSAO and SSR see no difference. Pixels without an opaque lit surface (sky, emissive-only and translucent surfaces) keep the guide's recommended sky values.
+
+RR assumes every pixel's noise is independent. The soft shadow rays used interleaved gradient noise, a screen-space pattern TAA averages well but RR would read as structure. While RR is on they switch to a PCG hash of pixel, frame and light position. RR also gets at least 32 jitter phases, as the guide recommends.
+
+| Cvar | Default | Purpose |
+|---|---|---|
+| `r_dlssRR` | `0` | Use Ray Reconstruction instead of DLSS super resolution or DLAA |
+| `r_dlssRRPreset` | `0` | RR preset hint: 0 = default, 4 = D, 5 = E (NVIDIA recommends the default) |
+| `r_dlssRRShowGuide` | `0` | Debugging: show a guide instead of the image, 1 = normals (negative components black), 2 = diffuse albedo, 3 = specular albedo. The view still goes through the tonemapper, so brightness is not to scale |
+
+`dlssStatus` also prints whether RR is available and in use. If RR cannot start, it switches itself off and DLSS super resolution carries on.
+
+Tested on the RTX 5090 on alphalabs1 with the HD texture mod, game time frozen, at 1600x900 DLAA:
+
+- **Hard shadows:** RR matches DLSS by eye and is slightly sharper (mean luma gradient 17.2 against 16.4).
+- **Soft shadows** (`r_rtShadowsLightRadius 12` and `24`): DLSS leaves diagonal hatching from the noise pattern across the penumbra, and RR is clean.
+- **Panning** at 0.75 degrees per frame: RR kept the floor detail at least as well as DLSS, with no ghosting.
+- **Frame-to-frame change:** higher with RR, almost all of it in the light that keeps pulsing even with game time frozen. RR follows the light's brightness more closely than DLSS's history does.
+
+Cost at 3840x2160, same corridor, averages of two runs of 290 frames each:
+
+| Mode | Renders | GPU ms per frame | Of which DLSS or RR |
+|---|---|---|---|
+| DLSS Quality, hard RT shadows | 2560x1440 | 2.68 | 1.12 |
+| RR Quality, hard RT shadows | 2560x1440 | 4.66 | 3.12 |
+| RR Quality, soft RT shadows (radius 8) | 2560x1440 | 4.68 | 3.13 |
+| DLAA, hard RT shadows | 3840x2160 | 3.68 | 1.21 |
+| RR DLAA, hard RT shadows | 3840x2160 | 7.98 | 5.62 |
+
+RR costs about 2 ms more than DLSS in Quality mode at 4K, in line with NVIDIA's published figures. The extra geometry buffer targets and the soft shadow rays cost almost nothing.
+
+Not done yet:
+
+- A settings menu row.
+- The optional colour-before-transparency guide, for particle ghosting.
+- Vulkan.
+- A GPL-clean denoiser for builds without the NVIDIA SDK.
+
 ## Ray-traced shadows
 
 `r_rtShadows 1` traces a shadow ray per pixel and light, with inline ray queries (DXR 1.1) through NVRHI. It needs DX12, a GPU with DXR 1.1 support and `r_useShadowAtlas 1` (the default). It works without DLSS and needs no NVIDIA SDK.
@@ -128,7 +177,7 @@ Skinned characters are skinned a second time each frame by a compute shader (`rt
 |---|---|---|
 | `r_rtShadows` | `0` | Turn ray-traced shadows on |
 | `r_rtShadowsSkinned` | `1` | Also ray trace skinned characters; 0 leaves them in the shadow maps |
-| `r_rtShadowsLightRadius` | `0` | Light size in game units. 0 gives hard shadows; larger values soften them with one noisy ray per pixel, which TAA or DLSS smooths |
+| `r_rtShadowsLightRadius` | `0` | Light size in game units. 0 gives hard shadows; larger values soften them with one noisy ray per pixel, which TAA or DLSS smooths and DLSS Ray Reconstruction denoises |
 | `r_rtShadowsSkipRays` | `0` | Debugging: keep the ray-traced casters out of the shadow maps but do not trace, to show what the rays contribute |
 | `rtStatus` | | Prints availability and the size of the last view's scene |
 
@@ -138,7 +187,7 @@ Tested on the RTX 5090 on alphalabs1. With rays skipped, light leaks under wall 
 
 With a zombie in view and game time frozen (4K, TAA, two runs of 230 frames each): shadow maps 2.01 ms, ray tracing without characters 2.09 ms, with characters 2.14 ms. A first version that built one acceleration structure per surface from scratch every frame cost 2.52 ms; one refitted structure per character removed nearly all of that.
 
-Not done yet: alpha-tested static surfaces (grates) in the acceleration structures, which would remove the shadow maps entirely, a denoiser for soft shadows, and Vulkan.
+Not done yet: alpha-tested static surfaces (grates) in the acceleration structures, which would remove the shadow maps entirely, a soft shadow denoiser for builds without DLSS Ray Reconstruction, and Vulkan.
 
 This work also fixed an engine bug: the binding set cache compared each request with the descriptor NVRHI stored. NVRHI stores the unwrapped acceleration structure pointer, so a set holding one never matched, and a new descriptor set was created on every draw until D3D12 reported "Failed to grow a descriptor heap!". The cache now keeps the descriptor it was asked for.
 

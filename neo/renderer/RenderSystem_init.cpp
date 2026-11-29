@@ -321,6 +321,9 @@ idCVar r_dlssMode( "r_dlssMode", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGE
 idCVar r_dlssMipBias( "r_dlssMipBias", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "while DLSS is on, bias texture mip selection by NVIDIA's recommended log2(render width / window width) - 1" );
 idCVar r_dlssMipBiasOffset( "r_dlssMipBiasOffset", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NEW, "added to the DLSS mip bias: raise it towards 1 if textures shimmer or show moire, lower it for more texture detail", -4.0f, 4.0f );
 idCVar r_dlssPreset( "r_dlssPreset", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NEW, "DLSS render preset hint: 0 = DLSS default, 10 = J, 11 = K, 12 = L, 13 = M", 0, 15 );
+idCVar r_dlssRR( "r_dlssRR", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "use DLSS Ray Reconstruction (denoiser + upscaler) instead of DLSS super resolution / DLAA, in the same r_dlssMode; needs r_useDLSS 1 and nvngx_dlssd.dll" );
+idCVar r_dlssRRPreset( "r_dlssRRPreset", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NEW, "DLSS Ray Reconstruction preset hint: 0 = default, 4 = D, 5 = E (transformer models)", 0, 15 );
+idCVar r_dlssRRShowGuide( "r_dlssRRShowGuide", "0", CVAR_RENDERER | CVAR_INTEGER | CVAR_NEW, "debug: show a DLSS Ray Reconstruction guide instead of the image: 1 = world normals (negative components black), 2 = diffuse albedo, 3 = specular albedo", 0, 3 );
 idCVar r_dlssJitterScaleX( "r_dlssJitterScaleX", "1", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "debug: scale applied to the X jitter offset sent to DLSS" );
 idCVar r_dlssJitterScaleY( "r_dlssJitterScaleY", "1", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "debug: scale applied to the Y jitter offset sent to DLSS" );
 
@@ -364,6 +367,18 @@ bool R_UseDLSSUpscaling()
 
 /*
 =================
+R_UseDLSSRayReconstruction
+
+DLSS Ray Reconstruction replaces DLSS super resolution / DLAA this frame
+=================
+*/
+bool R_UseDLSSRayReconstruction()
+{
+	return r_dlssRR.GetBool() && backEnd.IsDLSSActive() && backEnd.GetDLSSPass()->IsRayReconstructionAvailable();
+}
+
+/*
+=================
 R_GetRenderTargetSize
 
 Size of the render targets the 3D pipeline draws into (scene colour, depth, motion vectors,
@@ -393,14 +408,17 @@ Length of the Halton jitter sequence. NVIDIA recommends 8 phases per output pixe
 */
 int R_GetTAAJitterPhases( const viewDef_t* viewDef )
 {
+	// DLSS Ray Reconstruction recommends at least 32 jitter positions
+	const int minPhases = R_UseDLSSRayReconstruction() ? 32 : 16;
+
 	const int viewWidth = viewDef->viewport.x2 - viewDef->viewport.x1 + 1;
 	if( !backEnd.IsDLSSActive() || viewWidth <= 0 || viewWidth >= tr.GetWidth() )
 	{
-		return 16;
+		return minPhases;
 	}
 
 	const float ratio = float( tr.GetWidth() ) / float( viewWidth );
-	return Max( 16, idMath::Ftoi( idMath::Ceil( 8.0f * ratio * ratio ) ) );
+	return Max( minPhases, idMath::Ftoi( idMath::Ceil( 8.0f * ratio * ratio ) ) );
 }
 
 /*
@@ -1710,6 +1728,8 @@ static void R_DLSSStatus_f( const idCmdArgs& args )
 	{
 		common->Printf( "DLSS in use      : no\n" );
 	}
+	common->Printf( "Ray Reconstruction: %s%s\n", dlss ? dlss->GetRayReconstructionStatus() : "renderer not started",
+					R_UseDLSSRayReconstruction() ? " (in use)" : ( r_dlssRR.GetBool() ? " (r_dlssRR set, not in use)" : "" ) );
 	if( r_useDLSS.GetBool() && !R_UseTemporalAA() )
 	{
 		common->Printf( "r_useDLSS is set, but DLSS replaces TAA and TAA is off: set r_antiAliasing 2\n" );

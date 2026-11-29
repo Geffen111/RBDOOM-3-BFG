@@ -198,7 +198,7 @@ private:
 	void				DrawObjectMotionVectors( const idRenderMatrix& prevViewProj );
 	void				ShowMotionVectors();
 	void				TemporalAAPass( const viewDef_t* _viewDef );
-	void				StretchViewToWindow( const viewDef_t* _viewDef );
+	void				StretchViewToWindow( const viewDef_t* _viewDef, nvrhi::ITexture* source = nullptr );
 	void				SetMaterialMipBias( const viewDef_t* _viewDef, bool is3D );
 
 	// RB: outdated HDR stuff
@@ -412,6 +412,8 @@ private:
 	TemporalAntiAliasingPass*		taaPass;
 	DLSSPass*						dlssPass;
 	bool							dlssWasActive;
+	bool							fillingRRGuides;		// the geometry buffer pass writes the DLSS Ray Reconstruction guides
+	bool							rrGuidesWritten;		// this view's guides are in the _rr* images
 	RayTracingScene*				rtScene;				// ray traced shadow BVHs, outlives ClearCaches
 	bool							rtShadowsActive;		// this view's interactions trace against rtScene
 	VolumetricFogPass*				volumetricFogPass;

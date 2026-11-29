@@ -629,6 +629,9 @@ public:
 	idImage*			smaaEdgesImage;
 	idImage*			smaaBlendImage;
 	idImage*			gbufferNormalsRoughnessImage;	// cheap G-Buffer replacement, holds normals and surface roughness
+	idImage*			rrNormalRoughnessImage;			// fork: DLSS Ray Reconstruction guide, world normal + linear roughness
+	idImage*			rrDiffuseAlbedoImage;			// fork: DLSS Ray Reconstruction guide, diffuse albedo
+	idImage*			rrSpecularAlbedoImage;			// fork: DLSS Ray Reconstruction guide, specular albedo
 	idImage*			ambientOcclusionImage[2];		// contain AO and bilateral filtering keys
 	idImage*			hierarchicalZbufferImage;		// zbuffer with mip maps to accelerate screen space ray tracing
 	idImage*			imguiFontImage;

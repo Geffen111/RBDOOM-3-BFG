@@ -203,6 +203,8 @@ void idRenderBackend::Init()
 	ssaoPass = nullptr;
 	dlssPass = nullptr;
 	dlssWasActive = false;
+	fillingRRGuides = false;
+	rrGuidesWritten = false;
 	viewUpscaledToWindow = false;
 	rtScene = nullptr;
 	rtShadowsActive = false;
