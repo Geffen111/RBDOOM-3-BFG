@@ -94,7 +94,8 @@ public:
 		const viewDef_t* viewDef );
 
 	void AdvanceFrame();
-	idVec2 GetCurrentPixelOffset( int frameIndex );
+	// haltonPhases: length of the Halton sequence (see R_GetTAAJitterPhases)
+	idVec2 GetCurrentPixelOffset( int frameIndex, int haltonPhases = 16 );
 
 	uint32_t GetFrameIndex() const
 	{

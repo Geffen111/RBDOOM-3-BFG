@@ -12,7 +12,7 @@ The upstream readme follows unchanged after this section.
 |---|---|
 | Per-object motion vectors | Done. Tested on DX12 and Vulkan. |
 | DLAA through NVIDIA NGX | Working on DX12, in builds made with your own DLSS SDK. Vulkan not yet. |
-| DLSS super resolution | Planned |
+| DLSS super resolution | Working on DX12 (Quality, Balanced, Performance, Ultra Performance). Vulkan not yet. |
 | Ray-traced shadows or reflections | Planned |
 
 ## Per-object motion vectors (2026-11-29)
@@ -51,9 +51,11 @@ From an empty `build` folder:
 	> cmake -G "Visual Studio 17 2022" -A x64 -DFFMPEG=ON -DBINKDEC=OFF ../neo
 	> cmake --build . --config Release --parallel
 
-## DLAA (NVIDIA DLSS at native resolution)
+## DLSS: DLAA and super resolution
 
-DLAA replaces the engine's TAA resolve. It takes the same inputs: the HDR frame before tonemapping, the depth buffer, the per-object motion vectors above and the projection jitter. It writes the same output image, so everything after it (tonemapping, bloom, the HUD) is unchanged.
+DLSS replaces the engine's TAA resolve. It takes the same inputs: the HDR frame before tonemapping, the depth buffer, the per-object motion vectors above and the projection jitter. It writes the same output image, so everything after it (tonemapping, bloom, the HUD) is unchanged.
+
+In DLAA mode the 3D view renders at the window size. In the super resolution modes it renders at the smaller size NVIDIA's optimal settings query returns for the mode, and DLSS upscales it to the window size. The HUD, menus and everything after tonemapping stay at the window size.
 
 To build it, download the SDK yourself from [github.com/NVIDIA/DLSS](https://github.com/NVIDIA/DLSS), accept NVIDIA's license, unpack it outside this repository, then configure a separate build folder:
 
@@ -66,17 +68,36 @@ In game:
 
 | Cvar or command | Default | Purpose |
 |---|---|---|
-| `r_useDLSS` | `0` | Use DLAA instead of TAA. Needs `r_antiAliasing 2` (TAA) and `r_graphicsAPI dx12`. |
+| `r_useDLSS` | `0` | Use DLSS instead of TAA. Needs `r_antiAliasing 2` (TAA) and `r_graphicsAPI dx12`. |
+| `r_dlssMode` | `0` | 0 = DLAA (native resolution), 1 = Quality, 2 = Balanced, 3 = Performance, 4 = Ultra Performance |
+| `r_dlssMipBias` | `1` | Apply NVIDIA's recommended texture mip bias, log2(render width / window width) - 1 |
+| `r_dlssMipBiasOffset` | `0` | Added to that bias. Raise it if textures shimmer, lower it for more texture detail |
 | `r_dlssPreset` | `0` | DLSS render preset hint: 0 lets DLSS choose, 10 = J, 11 = K, 12 = L, 13 = M |
-| `dlssStatus` | | Prints whether DLSS is compiled in, available and in use, and why not |
+| `dlssStatus` | | Prints whether DLSS is compiled in, available and in use (with the render size), and why not |
 | `r_dlssLog` | `0` | Writes NVIDIA NGX logs under the save path (set at startup) |
 | `r_dlssJitterScaleX`, `r_dlssJitterScaleY` | `1` | Debugging only: scale or negate the jitter sent to DLSS |
 
-While DLAA is on, the engine uses a 16-phase Halton jitter, the pattern NVIDIA trains DLSS on, whatever `r_taaJitter` says. If DLSS cannot run on a frame, that frame falls back to TAA.
+While DLSS is on, the engine uses a Halton jitter, the pattern NVIDIA trains DLSS on, whatever `r_taaJitter` says. DLAA uses 16 phases. The upscaling modes use NVIDIA's 8 x (window / render size)^2: 18 for Quality, 32 for Performance, 72 for Ultra Performance. If DLSS cannot run on a frame, a DLAA frame falls back to TAA and an upscaled frame is stretched to the window instead.
 
 Tested on an RTX 5090 at 1600x900, with game time frozen and film grain off. Against native rendering without anti-aliasing, DLAA kept more edge sharpness than TAA (13.5 vs 12.5 mean luma gradient; native 15.3) and stayed about half as far from the native image (mean difference 2.3 vs 4.4). The jitter sign was chosen by testing all four sign combinations: the one used here was the sharpest and the closest to native.
 
-Not done yet: DLSS super resolution (rendering below output resolution), Vulkan, a texture mip bias tuned for DLSS, and performance measurements.
+Super resolution, same setup and a 1600x900 window. The render sizes are the ones NVIDIA's query returned. Sharpness is the mean luma gradient of the frozen scene (higher is sharper), and the difference is the mean difference from native without anti-aliasing (lower is closer). Both are measured on a crop that leaves out one light that keeps changing brightness even with game time frozen.
+
+| Mode | Renders | Sharpness | Difference from native |
+|---|---|---|---|
+| Native, no AA | 1600x900 | 12.4 | 0 |
+| TAA | 1600x900 | 10.9 | 1.47 |
+| DLAA | 1600x900 | 11.2 | 1.35 |
+| Quality | 1067x600 | 11.1 | 1.65 |
+| Balanced | 928x522 | 11.1 | 1.88 |
+| Performance | 800x450 | 11.0 | 2.62 |
+| Ultra Performance | 533x300 | 10.0 | 4.74 |
+
+Quality to Performance came out as sharp as TAA at full resolution. With a zombie walking toward the camera, no mode left a ghost trail behind it. During a fast camera turn, Performance and Ultra Performance showed stair-stepped edges on a bright specular highlight that the other modes did not. Setting `r_dlssMipBiasOffset 4` blurred the textures clearly (sharpness 11.2 to 7.5), which shows the bias reaches the material samplers. The recommended bias itself changed little in this scene, where most textures are magnified.
+
+How it works: render targets the 3D view draws into (scene colour, depth, motion vectors, normals, AO, hierarchical Z, `_currentRender`) are created at the render size. They are resized at the frame sync point to the size the frontend used for the frame about to be drawn. `_taaResolved` and the LDR targets stay at the window size.
+
+Not done yet: Vulkan, performance measurements, and testing at 4K and of effects that copy the screen after the 3D view (the berserk and hell-time screen effects).
 
 ## NVIDIA DLSS is not included
 

@@ -6,6 +6,7 @@ Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2013-2021 Robert Beckebans
 Copyright (C) 2016-2017 Dustin Land
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -439,6 +440,12 @@ public:
 
 	void* GetSampler( SamplerCache& samplerCache );
 
+	// mip bias for mipmapped, filtered material textures; the backend sets it per view (DLSS)
+	static void	SetMaterialMipBias( float bias )
+	{
+		materialMipBias = bias;
+	}
+
 	void* GetSampler( nvrhi::IDevice* device )
 	{
 		if( !sampler )
@@ -492,6 +499,9 @@ private:
 	nvrhi::TextureHandle	texture;
 	nvrhi::SamplerHandle	sampler;
 	nvrhi::SamplerDesc		samplerDesc;
+	nvrhi::SamplerHandle	samplerBiased;			// sampler with materialMipBias applied
+	float					samplerBiasedMipBias = 0.0f;
+	static float			materialMipBias;
 
 #if defined( USE_AMD_ALLOCATOR )
 	VkImage					image;
@@ -603,6 +613,7 @@ public:
 	idImage*			blueNoiseImage256;
 	idImage*			currentRenderHDRImage;
 	idImage*			ldrImage;						// tonemapped result which can be used for further post processing
+	idImage*			ldrDepthImage;					// window sized depth for ldrImage while the 3D view renders smaller (DLSS)
 	idImage*			taaMotionVectorsImage;			// motion vectors for TAA projection
 	idImage*			taaResolvedImage;
 	idImage*			taaFeedback1Image;

@@ -87,10 +87,51 @@ void Framebuffer::Init()
 	ResizeFramebuffers();
 }
 
+/*
+====================
+Framebuffer::CheckFramebuffers
+
+Runs at the frame sync point, once the frontend has built the frame that is about to be rendered
+and before the backend records it, so nothing is in flight. Keeps the 3D render targets at the
+size the frontend used, which is below the window size while DLSS upscales.
+====================
+*/
 void Framebuffer::CheckFramebuffers()
 {
-	//int screenWidth = renderSystem->GetWidth();
-	//int screenHeight = renderSystem->GetHeight();
+	if( !tr.IsInitialized() || !globalImages->currentRenderHDRImage )
+	{
+		return;
+	}
+
+	// the DLSS input size the frontend uses from its next frame on. Asking NGX here is safe
+	// because the backend is not recording.
+	int dlssWidth = 0;
+	int dlssHeight = 0;
+	if( R_UseDLSSUpscaling() )
+	{
+		int width, height;
+		if( backEnd.GetDLSSPass()->GetOptimalRenderSize( r_dlssMode.GetInteger(), tr.GetWidth(), tr.GetHeight(), width, height ) &&
+				( width < tr.GetWidth() || height < tr.GetHeight() ) )
+		{
+			dlssWidth = width;
+			dlssHeight = height;
+		}
+	}
+	tr.dlssRenderWidth = dlssWidth;
+	tr.dlssRenderHeight = dlssHeight;
+
+	// the render targets follow the frame the frontend has just built, which used the previous size
+	if( tr.frontendRenderWidth != tr.renderTargetWidth || tr.frontendRenderHeight != tr.renderTargetHeight )
+	{
+		tr.renderTargetWidth = tr.frontendRenderWidth;
+		tr.renderTargetHeight = tr.frontendRenderHeight;
+
+		int width, height;
+		R_GetRenderTargetSize( width, height );
+		common->Printf( "3D render targets: %dx%d for a %dx%d window\n", width, height, tr.GetWidth(), tr.GetHeight() );
+
+		ResizeFramebuffers();
+	}
 }
 
 void Framebuffer::Shutdown()
@@ -138,10 +179,15 @@ void Framebuffer::ResizeFramebuffers( bool reloadImages )
 			nvrhi::FramebufferDesc()
 			.setDepthAttachment( globalImages->shadowAtlasImage->texture ) );
 
+	// the LDR target is always window sized; while DLSS upscales the scene depth is smaller, so it gets its own
+	int renderWidth, renderHeight;
+	R_GetRenderTargetSize( renderWidth, renderHeight );
+	const bool renderBelowWindowSize = renderWidth != renderSystem->GetWidth() || renderHeight != renderSystem->GetHeight();
+
 	globalFramebuffers.ldrFBO = new Framebuffer( "_ldr",
 			nvrhi::FramebufferDesc()
 			.addColorAttachment( globalImages->ldrImage->texture )
-			.setDepthAttachment( globalImages->currentDepthImage->texture ) );
+			.setDepthAttachment( renderBelowWindowSize ? globalImages->ldrDepthImage->texture : globalImages->currentDepthImage->texture ) );
 
 	globalFramebuffers.hdrFBO = new Framebuffer( "_hdr",
 			nvrhi::FramebufferDesc()
@@ -236,6 +282,7 @@ void Framebuffer::ReloadImages()
 {
 	backEnd.commandList->open();
 	globalImages->ldrImage->Reload( false, backEnd.commandList );
+	globalImages->ldrDepthImage->Reload( false, backEnd.commandList );
 	globalImages->currentRenderImage->Reload( false, backEnd.commandList );
 	globalImages->currentDepthImage->Reload( false, backEnd.commandList );
 	globalImages->currentRenderHDRImage->Reload( false, backEnd.commandList );

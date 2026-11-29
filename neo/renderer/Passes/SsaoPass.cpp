@@ -3,6 +3,7 @@
 * Copyright (C) 2022 Stephen Pridham (id Tech 4x integration)
 * Copyright (C) 2023 Stephen Saunders (id Tech 4x integration)
 * Copyright (C) 2023 Robert Beckebans (id Tech 4x integration)
+* Copyright (C) 2026 Geffen111 (jitter phase count)
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -240,7 +241,7 @@ void SsaoPass::Render(
 		SsaoConstants ssaoConstants = {};
 		ssaoConstants.viewportOrigin = idVec2( viewDef->viewport.x1, viewDef->viewport.y1 );
 		ssaoConstants.viewportSize = idVec2( viewDef->viewport.GetWidth(), viewDef->viewport.GetHeight() );
-		ssaoConstants.pixelOffset = backEnd.GetCurrentPixelOffset( viewDef->taaFrameCount );
+		ssaoConstants.pixelOffset = backEnd.GetCurrentPixelOffset( viewDef->taaFrameCount, R_GetTAAJitterPhases( viewDef ) );
 
 		// RB: this actually should work but it only works with the old SSAO method ...
 		//ssaoConstants.matClipToView = viewDef->unprojectionToCameraRenderMatrix;

@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2013-2023 Robert Beckebans
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -173,6 +174,7 @@ bool idImage::IsLoaded() const
 void idImage::CreateSampler()
 {
 	sampler.Reset();
+	samplerBiased.Reset();
 
 	samplerDesc = nvrhi::SamplerDesc()
 				  .setAllFilters( false )
@@ -307,8 +309,24 @@ void idImage::SetTexParameters()
 idImage::GetSampler
 ========================
 */
+float idImage::materialMipBias = 0.0f;
+
 void* idImage::GetSampler( SamplerCache& samplerCache )
 {
+	// DLSS: sample material textures at the detail of the output resolution, not the render resolution
+	if( materialMipBias != 0.0f && filter == TF_DEFAULT && opts.numLevels > 1 && !R_UsePixelatedLook() )
+	{
+		if( !samplerBiased || samplerBiasedMipBias != materialMipBias )
+		{
+			nvrhi::SamplerDesc biasedDesc = samplerDesc;
+			biasedDesc.setMipBias( materialMipBias );
+			samplerBiased = samplerCache.GetOrCreateSampler( biasedDesc );
+			samplerBiasedMipBias = materialMipBias;
+		}
+
+		return ( void* )samplerBiased.Get();
+	}
+
 	if( R_UsePixelatedLook() )
 	{
 		if( !sampler )
@@ -650,6 +668,7 @@ void idImage::PurgeImage()
 #endif
 
 	sampler.Reset();
+	samplerBiased.Reset();
 	isLoaded = false;
 	defaulted = false;
 }

@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2013-2024 Robert Beckebans
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -260,29 +261,58 @@ static void R_LdrNativeImage( idImage* image, nvrhi::ICommandList* commandList )
 	image->GenerateImage( NULL, renderSystem->GetWidth(), renderSystem->GetHeight(), TF_NEAREST, TR_CLAMP, TD_LOOKUP_TABLE_RGBA, nullptr, true, false, 1 );
 }
 
+// Images with the _ResRender suffix belong to the 3D pipeline before the TAA / DLSS resolve. They
+// are window sized except while DLSS upscales, when they are the smaller DLSS input size.
 static void R_DepthImage( idImage* image, nvrhi::ICommandList* commandList )
 {
 	uint sampleCount = R_GetMSAASamples();
 
-	image->GenerateImage( NULL, renderSystem->GetWidth(), renderSystem->GetHeight(), TF_NEAREST, TR_CLAMP, TD_DEPTH_STENCIL, nullptr, true, false, sampleCount );
+	int width, height;
+	R_GetRenderTargetSize( width, height );
+	image->GenerateImage( NULL, width, height, TF_NEAREST, TR_CLAMP, TD_DEPTH_STENCIL, nullptr, true, false, sampleCount );
+}
+
+// depth for the window sized LDR target, needed only while the scene depth is smaller than the window
+static void R_DepthImage_LDR( idImage* image, nvrhi::ICommandList* commandList )
+{
+	int width, height;
+	R_GetRenderTargetSize( width, height );
+	if( width == renderSystem->GetWidth() && height == renderSystem->GetHeight() )
+	{
+		// _currentRenderLDR uses _currentDepth, as upstream
+		width = 8;
+		height = 8;
+	}
+	else
+	{
+		width = renderSystem->GetWidth();
+		height = renderSystem->GetHeight();
+	}
+	image->GenerateImage( NULL, width, height, TF_NEAREST, TR_CLAMP, TD_DEPTH_STENCIL, nullptr, true, false, 1 );
 }
 
 // RB begin
-static void R_HDR_RGBA16FImage_ResNative_MSAAOpt( idImage* image, nvrhi::ICommandList* commandList )
+static void R_HDR_RGBA16FImage_ResRender_MSAAOpt( idImage* image, nvrhi::ICommandList* commandList )
 {
 	uint sampleCount = R_GetMSAASamples();
 
-	image->GenerateImage( NULL, renderSystem->GetWidth(), renderSystem->GetHeight(), TF_NEAREST, TR_CLAMP, TD_RGBA16F, nullptr, true, sampleCount == 1, sampleCount );
+	int width, height;
+	R_GetRenderTargetSize( width, height );
+	image->GenerateImage( NULL, width, height, TF_NEAREST, TR_CLAMP, TD_RGBA16F, nullptr, true, sampleCount == 1, sampleCount );
 }
 
-static void R_HDR_RG16FImage_ResNative( idImage* image, nvrhi::ICommandList* commandList )
+static void R_HDR_RG16FImage_ResRender( idImage* image, nvrhi::ICommandList* commandList )
 {
-	image->GenerateImage( NULL, renderSystem->GetWidth(), renderSystem->GetHeight(), TF_NEAREST, TR_CLAMP, TD_RG16F, nullptr, true );
+	int width, height;
+	R_GetRenderTargetSize( width, height );
+	image->GenerateImage( NULL, width, height, TF_NEAREST, TR_CLAMP, TD_RG16F, nullptr, true );
 }
 
-static void R_HDR_RGBA16FImage_ResNative( idImage* image, nvrhi::ICommandList* commandList )
+static void R_HDR_RGBA16FImage_ResRender( idImage* image, nvrhi::ICommandList* commandList )
 {
-	image->GenerateImage( NULL, renderSystem->GetWidth(), renderSystem->GetHeight(), TF_NEAREST, TR_CLAMP, TD_RGBA16F, nullptr, true );
+	int width, height;
+	R_GetRenderTargetSize( width, height );
+	image->GenerateImage( NULL, width, height, TF_NEAREST, TR_CLAMP, TD_RGBA16F, nullptr, true );
 }
 
 static void R_HDR_RGBA16FImage_ResNative_UAV( idImage* image, nvrhi::ICommandList* commandList )
@@ -339,16 +369,20 @@ static void R_SMAAImage_ResNative( idImage* image, nvrhi::ICommandList* commandL
 	image->GenerateImage( NULL, renderSystem->GetWidth(), renderSystem->GetHeight(), TF_LINEAR, TR_CLAMP, TD_LOOKUP_TABLE_RGBA, nullptr, true );
 }
 
-static void R_AmbientOcclusionImage_ResNative( idImage* image, nvrhi::ICommandList* commandList )
+static void R_AmbientOcclusionImage_ResRender( idImage* image, nvrhi::ICommandList* commandList )
 {
-	image->GenerateImage( NULL, renderSystem->GetWidth(), renderSystem->GetHeight(), TF_LINEAR, TR_CLAMP, TD_R8F, nullptr, true, true );
+	int width, height;
+	R_GetRenderTargetSize( width, height );
+	image->GenerateImage( NULL, width, height, TF_LINEAR, TR_CLAMP, TD_R8F, nullptr, true, true );
 }
 
-static void R_GeometryBufferImage_ResNative( idImage* image, nvrhi::ICommandList* commandList )
+static void R_GeometryBufferImage_ResRender( idImage* image, nvrhi::ICommandList* commandList )
 {
 	uint sampleCount = R_GetMSAASamples();
 
-	image->GenerateImage( NULL, renderSystem->GetWidth(), renderSystem->GetHeight(), TF_LINEAR, TR_CLAMP, TD_RGBA16F, nullptr, true, false, sampleCount );
+	int width, height;
+	R_GetRenderTargetSize( width, height );
+	image->GenerateImage( NULL, width, height, TF_LINEAR, TR_CLAMP, TD_RGBA16F, nullptr, true, false, sampleCount );
 }
 
 static void R_SSAOImage_ResHalf( idImage* image, nvrhi::ICommandList* commandList )
@@ -356,9 +390,11 @@ static void R_SSAOImage_ResHalf( idImage* image, nvrhi::ICommandList* commandLis
 	image->GenerateImage( NULL, renderSystem->GetWidth() / 2, renderSystem->GetHeight() / 2, TF_LINEAR, TR_CLAMP, TD_LOOKUP_TABLE_RGBA, nullptr, true );
 }
 
-static void R_HierarchicalZBufferImage_ResNative( idImage* image, nvrhi::ICommandList* commandList )
+static void R_HierarchicalZBufferImage_ResRender( idImage* image, nvrhi::ICommandList* commandList )
 {
-	image->GenerateImage( NULL, renderSystem->GetWidth(), renderSystem->GetHeight(), TF_NEAREST_MIPMAP, TR_CLAMP, TD_R32F, nullptr, true, true );
+	int width, height;
+	R_GetRenderTargetSize( width, height );
+	image->GenerateImage( NULL, width, height, TF_NEAREST_MIPMAP, TR_CLAMP, TD_R32F, nullptr, true, true );
 }
 
 static void R_R8Image_ResNative_Linear( idImage* image, nvrhi::ICommandList* commandList )
@@ -1081,10 +1117,11 @@ void idImageManager::CreateIntrinsicImages()
 	randomImage256 = globalImages->ImageFromFunction( "_random256", R_CreateRandom256Image );
 	blueNoiseImage256 = globalImages->ImageFromFunction( "_blueNoise256", R_CreateBlueNoise256Image );
 
-	currentRenderHDRImage = globalImages->ImageFromFunction( "_currentRenderHDR", R_HDR_RGBA16FImage_ResNative_MSAAOpt );
+	currentRenderHDRImage = globalImages->ImageFromFunction( "_currentRenderHDR", R_HDR_RGBA16FImage_ResRender_MSAAOpt );
 	ldrImage = globalImages->ImageFromFunction( "_currentRenderLDR", R_LdrNativeImage );
+	ldrDepthImage = globalImages->ImageFromFunction( "_currentDepthLDR", R_DepthImage_LDR );
 
-	taaMotionVectorsImage = ImageFromFunction( "_taaMotionVectors", R_HDR_RG16FImage_ResNative ); // RB: could be shared with _currentNormals.zw
+	taaMotionVectorsImage = ImageFromFunction( "_taaMotionVectors", R_HDR_RG16FImage_ResRender ); // RB: could be shared with _currentNormals.zw
 	taaResolvedImage = ImageFromFunction( "_taaResolved", R_HDR_RGBA16FImage_ResNative_UAV );
 	taaFeedback1Image = ImageFromFunction( "_taaFeedback1", R_HDR_RGBA16FImage_ResNative_UAV );
 	taaFeedback2Image = ImageFromFunction( "_taaFeedback2", R_HDR_RGBA16FImage_ResNative_UAV );
@@ -1115,12 +1152,12 @@ void idImageManager::CreateIntrinsicImages()
 	smaaEdgesImage = globalImages->ImageFromFunction( "_smaaEdges", R_SMAAImage_ResNative );
 	smaaBlendImage = globalImages->ImageFromFunction( "_smaaBlend", R_SMAAImage_ResNative );
 
-	gbufferNormalsRoughnessImage = ImageFromFunction( "_currentNormals", R_GeometryBufferImage_ResNative );
+	gbufferNormalsRoughnessImage = ImageFromFunction( "_currentNormals", R_GeometryBufferImage_ResRender );
 
-	ambientOcclusionImage[0] = ImageFromFunction( "_ao0", R_AmbientOcclusionImage_ResNative );
-	ambientOcclusionImage[1] = ImageFromFunction( "_ao1", R_AmbientOcclusionImage_ResNative );
+	ambientOcclusionImage[0] = ImageFromFunction( "_ao0", R_AmbientOcclusionImage_ResRender );
+	ambientOcclusionImage[1] = ImageFromFunction( "_ao1", R_AmbientOcclusionImage_ResRender );
 
-	hierarchicalZbufferImage = ImageFromFunction( "_cszBuffer", R_HierarchicalZBufferImage_ResNative );
+	hierarchicalZbufferImage = ImageFromFunction( "_cszBuffer", R_HierarchicalZBufferImage_ResRender );
 
 	imguiFontImage = ImageFromFunction( "_imguiFont", R_CreateImGuiFontImage );
 
@@ -1136,7 +1173,7 @@ void idImageManager::CreateIntrinsicImages()
 	scratchImage = ImageFromFunction( "_scratch", R_RGBA8Image );
 	scratchImage2 = ImageFromFunction( "_scratch2", R_RGBA8Image );
 	accumImage = ImageFromFunction( "_accum", R_RGBA8Image_RT );
-	currentRenderImage = globalImages->ImageFromFunction( "_currentRender", R_HDR_RGBA16FImage_ResNative );
+	currentRenderImage = globalImages->ImageFromFunction( "_currentRender", R_HDR_RGBA16FImage_ResRender );
 	currentDepthImage = ImageFromFunction( "_currentDepth", R_DepthImage );
 
 	// save a copy of this for material comparison, because currentRenderImage may get

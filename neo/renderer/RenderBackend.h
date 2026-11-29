@@ -194,6 +194,8 @@ private:
 	void				DrawObjectMotionVectors( const idRenderMatrix& prevViewProj );
 	void				ShowMotionVectors();
 	void				TemporalAAPass( const viewDef_t* _viewDef );
+	void				StretchViewToWindow( const viewDef_t* _viewDef );
+	void				SetMaterialMipBias( const viewDef_t* _viewDef, bool is3D );
 
 	// RB: outdated HDR stuff
 	void				Bloom( const viewDef_t* viewDef );
@@ -213,7 +215,7 @@ private:
 
 public:
 	uint64				GL_GetCurrentState() const;
-	idVec2				GetCurrentPixelOffset( int frameIndex ) const;
+	idVec2				GetCurrentPixelOffset( int frameIndex, int haltonPhases = 16 ) const;
 	bool				IsDLSSActive() const;
 	DLSSPass*			GetDLSSPass() const
 	{
@@ -398,6 +400,7 @@ private:
 	TemporalAntiAliasingPass*		taaPass;
 	DLSSPass*						dlssPass;
 	bool							dlssWasActive;
+	bool							viewUpscaledToWindow;	// this view's scene colour now fills _taaResolved at the window size
 
 	BindingCache					bindingCache;
 	SamplerCache					samplerCache;

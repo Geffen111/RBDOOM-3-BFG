@@ -1,7 +1,7 @@
 /*
 * Copyright (c) 2014-2021, NVIDIA CORPORATION. All rights reserved.
 * Copyright (C) 2022-2025 Robert Beckebans (id Tech 4x integration)
-* Copyright (C) 2026 Geffen111 (DLSS jitter selection)
+* Copyright (C) 2026 Geffen111 (DLSS jitter selection and phase count)
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -208,7 +208,7 @@ void TemporalAntiAliasingPass::TemporalResolve(
 	taaConstants.inputViewSize = idVec2( viewportInput.width() + 1, viewportInput.height() + 1 );
 	taaConstants.outputViewOrigin = idVec2( viewportOutput.minX, viewportOutput.minY );
 	taaConstants.outputViewSize = idVec2( viewportOutput.width() + 1, viewportOutput.height() + 1 );
-	taaConstants.inputPixelOffset = GetCurrentPixelOffset( viewDef->taaFrameCount );
+	taaConstants.inputPixelOffset = GetCurrentPixelOffset( viewDef->taaFrameCount, R_GetTAAJitterPhases( viewDef ) );
 	taaConstants.outputTextureSizeInv = idVec2( 1.0f, 1.0f ) / idVec2( float( renderSystem->GetWidth() ), float( renderSystem->GetHeight() ) );
 	taaConstants.inputOverOutputViewSize = taaConstants.inputViewSize / taaConstants.outputViewSize;
 	taaConstants.outputOverInputViewSize = taaConstants.outputViewSize / taaConstants.inputViewSize;
@@ -272,7 +272,7 @@ static float VanDerCorput( size_t base, size_t index )
 	return ret;
 }
 
-idVec2 TemporalAntiAliasingPass::GetCurrentPixelOffset( int frameIndex )
+idVec2 TemporalAntiAliasingPass::GetCurrentPixelOffset( int frameIndex, int haltonPhases )
 {
 	// DLSS is trained on Halton jitter, so use it whenever DLSS replaces the TAA resolve
 	const int jitterMode = backEnd.IsDLSSActive() ? ( int )TemporalAntiAliasingJitter::Halton : r_taaJitter.GetInteger();
@@ -292,7 +292,8 @@ idVec2 TemporalAntiAliasingPass::GetCurrentPixelOffset( int frameIndex )
 		}
 		case( int )TemporalAntiAliasingJitter::Halton:
 		{
-			uint32_t index = ( frameIndex % 16 ) + 1;
+			// 16 phases for TAA and DLAA; more when DLSS upscales, so each output pixel still gets enough samples
+			uint32_t index = ( frameIndex % Max( haltonPhases, 1 ) ) + 1;
 			return idVec2{ VanDerCorput( 2, index ), VanDerCorput( 3, index ) } - idVec2( 0.5f, 0.5f );
 		}
 		case( int )TemporalAntiAliasingJitter::R2:

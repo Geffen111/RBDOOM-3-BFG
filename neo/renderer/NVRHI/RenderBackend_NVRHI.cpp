@@ -203,6 +203,7 @@ void idRenderBackend::Init()
 	ssaoPass = nullptr;
 	dlssPass = nullptr;
 	dlssWasActive = false;
+	viewUpscaledToWindow = false;
 
 	// Maximum resolution of one tile within tiled shadow map. Resolution must be power of two and
 	// square, since quad-tree for managing tiles will not work correctly otherwise. Furthermore
@@ -276,6 +277,12 @@ void idRenderBackend::Shutdown()
 	// Clear all cached pipeline data
 	backEnd.ClearCaches();
 	pipelineCache.Shutdown();
+
+	if( dlssPass )
+	{
+		delete dlssPass;
+		dlssPass = nullptr;
+	}
 
 	// Delete all renderpass resources
 	commonPasses.Shutdown();
@@ -2456,10 +2463,11 @@ void idRenderBackend::ClearCaches()
 		taaPass = nullptr;
 	}
 
+	// keep NGX initialised across framebuffer resizes (DLSS mode changes resize them); only the
+	// size dependent feature goes. The pass itself is deleted in Shutdown.
 	if( dlssPass )
 	{
-		delete dlssPass;
-		dlssPass = nullptr;
+		dlssPass->ReleaseFeature();
 	}
 	dlssWasActive = false;
 

@@ -311,7 +311,10 @@ idCVar r_taaObjectMotionVectors( "r_taaObjectMotionVectors", "1", CVAR_RENDERER 
 idCVar r_showMotionVectors( "r_showMotionVectors", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "show the TAA motion vectors: black = no motion, hue = direction, brightness = speed" );
 idCVar r_showMotionVectorsScale( "r_showMotionVectorsScale", "16", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "motion in pixels that r_showMotionVectors draws at full brightness" );
 
-idCVar r_useDLSS( "r_useDLSS", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "use NVIDIA DLSS (DLAA) instead of the TAA resolve; needs TAA (r_antiAliasing 2), DX12 and a build with USE_NGX" );
+idCVar r_useDLSS( "r_useDLSS", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "use NVIDIA DLSS instead of the TAA resolve; needs TAA (r_antiAliasing 2), DX12 and a build with USE_NGX" );
+idCVar r_dlssMode( "r_dlssMode", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NEW, "DLSS mode: 0 = DLAA (native resolution), 1 = Quality, 2 = Balanced, 3 = Performance, 4 = Ultra Performance", 0, 4 );
+idCVar r_dlssMipBias( "r_dlssMipBias", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "while DLSS is on, bias texture mip selection by NVIDIA's recommended log2(render width / window width) - 1" );
+idCVar r_dlssMipBiasOffset( "r_dlssMipBiasOffset", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NEW, "added to the DLSS mip bias: raise it towards 1 if textures shimmer or show moire, lower it for more texture detail", -4.0f, 4.0f );
 idCVar r_dlssPreset( "r_dlssPreset", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NEW, "DLSS render preset hint: 0 = DLSS default, 10 = J, 11 = K, 12 = L, 13 = M", 0, 15 );
 idCVar r_dlssJitterScaleX( "r_dlssJitterScaleX", "1", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "debug: scale applied to the X jitter offset sent to DLSS" );
 idCVar r_dlssJitterScaleY( "r_dlssJitterScaleY", "1", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "debug: scale applied to the Y jitter offset sent to DLSS" );
@@ -340,6 +343,59 @@ DeviceManager* deviceManager = NULL;
 bool R_UsePixelatedLook()
 {
 	return ( r_renderMode.GetInteger() == RENDERMODE_PSX ) || image_pixelLook.GetBool();
+}
+
+/*
+=================
+R_UseDLSSUpscaling
+
+DLSS is in use in one of its super resolution modes, so 3D views render below the window size
+=================
+*/
+bool R_UseDLSSUpscaling()
+{
+	return r_dlssMode.GetInteger() > DLSS_MODE_DLAA && backEnd.IsDLSSActive();
+}
+
+/*
+=================
+R_GetRenderTargetSize
+
+Size of the render targets the 3D pipeline draws into (scene colour, depth, motion vectors,
+normals, AO, hierarchical Z, _currentRender). It is the window size except while DLSS upscales.
+The images that come after the upscale (_taaResolved, _currentRenderLDR, SMAA) stay window sized.
+=================
+*/
+void R_GetRenderTargetSize( int& width, int& height )
+{
+	width = tr.GetWidth();
+	height = tr.GetHeight();
+
+	if( tr.renderTargetWidth > 0 && tr.renderTargetHeight > 0 )
+	{
+		width = Min( tr.renderTargetWidth, width );
+		height = Min( tr.renderTargetHeight, height );
+	}
+}
+
+/*
+=================
+R_GetTAAJitterPhases
+
+Length of the Halton jitter sequence. NVIDIA recommends 8 phases per output pixel, which is
+8 * (output / render)^2 when DLSS upscales; never fewer than the 16 used for TAA and DLAA.
+=================
+*/
+int R_GetTAAJitterPhases( const viewDef_t* viewDef )
+{
+	const int viewWidth = viewDef->viewport.x2 - viewDef->viewport.x1 + 1;
+	if( !backEnd.IsDLSSActive() || viewWidth <= 0 || viewWidth >= tr.GetWidth() )
+	{
+		return 16;
+	}
+
+	const float ratio = float( tr.GetWidth() ) / float( viewWidth );
+	return Max( 16, idMath::Ftoi( idMath::Ceil( 8.0f * ratio * ratio ) ) );
 }
 
 bool R_UseTemporalAA()
@@ -1588,7 +1644,17 @@ static void R_DLSSStatus_f( const idCmdArgs& args )
 
 	common->Printf( "DLSS compiled in : %s\n", DLSSPass::IsCompiledIn() ? "yes" : "no" );
 	common->Printf( "DLSS status      : %s\n", dlss ? dlss->GetStatus() : "renderer not started" );
-	common->Printf( "DLSS in use      : %s\n", backEnd.IsDLSSActive() ? "yes (DLAA)" : "no" );
+	if( backEnd.IsDLSSActive() )
+	{
+		int renderWidth, renderHeight;
+		R_GetRenderTargetSize( renderWidth, renderHeight );
+		common->Printf( "DLSS in use      : yes (%s), rendering %dx%d for a %dx%d window\n", DLSSPass::GetModeName( r_dlssMode.GetInteger() ),
+						renderWidth, renderHeight, tr.GetWidth(), tr.GetHeight() );
+	}
+	else
+	{
+		common->Printf( "DLSS in use      : no\n" );
+	}
 	if( r_useDLSS.GetBool() && !R_UseTemporalAA() )
 	{
 		common->Printf( "r_useDLSS is set, but DLSS replaces TAA and TAA is off: set r_antiAliasing 2\n" );
@@ -1756,6 +1822,12 @@ void idRenderSystemLocal::Clear()
 	memset( &identitySpace, 0, sizeof( identitySpace ) );
 	memset( renderCrops, 0, sizeof( renderCrops ) );
 	currentRenderCrop = 0;
+	dlssRenderWidth = 0;
+	dlssRenderHeight = 0;
+	frontendRenderWidth = 0;
+	frontendRenderHeight = 0;
+	renderTargetWidth = 0;
+	renderTargetHeight = 0;
 	currentColorNativeBytesOrder = 0xFFFFFFFF;
 	currentGLState = 0;
 	guiRecursionLevel = 0;

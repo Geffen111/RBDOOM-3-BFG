@@ -32,7 +32,8 @@ along with Doom 3 BFG Edition Source Code.  If not, see <http://www.gnu.org/lice
 
 DLSSPass
 
-Optional NVIDIA DLSS (DLAA mode) in place of the engine's TAA resolve.
+Optional NVIDIA DLSS in place of the engine's TAA resolve: DLAA at native resolution, or
+super resolution from a lower render resolution up to the window size.
 
 This header deliberately declares no NVIDIA types. The NGX SDK is not part of this
 repository: it is only included by DLSSPass.cpp, and only when the engine is built with
@@ -59,7 +60,19 @@ struct DLSSRenderParams
 	float				jitterX = 0.0f;				// sub-pixel jitter in render pixels, DLSS convention
 	float				jitterY = 0.0f;
 	bool				reset = false;				// history is invalid (first frame, level load, camera cut)
+	int					mode = 0;					// DLSSMode
 	int					preset = 0;					// 0 = DLSS default, otherwise NVSDK_NGX_DLSS_Hint_Render_Preset value
+};
+
+// r_dlssMode values
+enum DLSSMode
+{
+	DLSS_MODE_DLAA = 0,						// native resolution, anti-aliasing only
+	DLSS_MODE_QUALITY,
+	DLSS_MODE_BALANCED,
+	DLSS_MODE_PERFORMANCE,
+	DLSS_MODE_ULTRA_PERFORMANCE,
+	DLSS_MODE_COUNT
 };
 
 class DLSSPass
@@ -75,8 +88,18 @@ public:
 	bool				Init( nvrhi::IDevice* device );
 	void				Shutdown();
 
+	// drops the size dependent DLSS feature; the next Render() creates it again
+	void				ReleaseFeature();
+
 	bool				IsAvailable() const;
 	const char*			GetStatus() const;
+
+	static const char*	GetModeName( int mode );
+
+	// the render size NVIDIA recommends for this output size and mode (DLAA: the output size).
+	// Asks NGX, which shares state with Render(), so only call it while no frame is being recorded.
+	// Returns false and leaves the output size if DLSS is unavailable.
+	bool				GetOptimalRenderSize( int mode, int outputWidth, int outputHeight, int& renderWidth, int& renderHeight );
 
 	// records DLSS into commandList; returns false (and records nothing) if DLSS could not run,
 	// in which case the caller falls back to TAA for this frame

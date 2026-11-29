@@ -3,6 +3,7 @@
 
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -92,6 +93,9 @@ void CommonRenderPasses::Init( nvrhi::IDevice* device )
 
 	samplerDesc.setMaxAnisotropy( 16 );
 	m_AnisotropicWrapSampler = m_Device->createSampler( samplerDesc );
+	m_AnisotropicWrapSamplerUnbiased = m_AnisotropicWrapSampler;
+	m_AnisotropicWrapSamplerBiased = nullptr;
+	m_MaterialMipBias = 0.0f;
 
 	samplerDesc.setAllAddressModes( nvrhi::SamplerAddressMode::ClampToEdge );
 	m_AnisotropicClampEdgeSampler = m_Device->createSampler( samplerDesc );
@@ -206,6 +210,8 @@ void CommonRenderPasses::Shutdown()
 	m_LinearClampCompareSampler = nullptr;
 	m_LinearWrapSampler = nullptr;
 	m_AnisotropicWrapSampler = nullptr;
+	m_AnisotropicWrapSamplerUnbiased = nullptr;
+	m_AnisotropicWrapSamplerBiased = nullptr;
 	m_AnisotropicClampEdgeSampler = nullptr;
 
 	m_BlitBindingLayout = nullptr;
@@ -333,4 +339,29 @@ void CommonRenderPasses::BlitTexture( nvrhi::ICommandList* commandList, nvrhi::I
 	params.targetFramebuffer = targetFramebuffer;
 	params.sourceTexture = sourceTexture;
 	BlitTexture( commandList, params, bindingCache );
+}
+
+void CommonRenderPasses::SetMaterialMipBias( float bias )
+{
+	if( bias == m_MaterialMipBias || !m_AnisotropicWrapSamplerUnbiased )
+	{
+		return;
+	}
+	m_MaterialMipBias = bias;
+
+	if( bias == 0.0f )
+	{
+		m_AnisotropicWrapSampler = m_AnisotropicWrapSamplerUnbiased;
+		return;
+	}
+
+	// 2D and 3D views alternate every frame, so keep the biased sampler until the bias itself changes
+	if( !m_AnisotropicWrapSamplerBiased || m_BiasedSamplerMipBias != bias )
+	{
+		nvrhi::SamplerDesc desc = m_AnisotropicWrapSamplerUnbiased->getDesc();
+		desc.setMipBias( bias );
+		m_AnisotropicWrapSamplerBiased = m_Device->createSampler( desc );
+		m_BiasedSamplerMipBias = bias;
+	}
+	m_AnisotropicWrapSampler = m_AnisotropicWrapSamplerBiased;
 }

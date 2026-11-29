@@ -126,10 +126,18 @@ public:
 	nvrhi::SamplerHandle m_LinearBorderSampler; // D3 zeroClamp
 	nvrhi::SamplerHandle m_LinearClampCompareSampler;
 	nvrhi::SamplerHandle m_LinearWrapSampler;
-	nvrhi::SamplerHandle m_AnisotropicWrapSampler;
+	nvrhi::SamplerHandle m_AnisotropicWrapSampler;			// material textures; carries the DLSS mip bias during 3D views
 	nvrhi::SamplerHandle m_AnisotropicClampEdgeSampler;
 
 	nvrhi::BindingLayoutHandle m_BlitBindingLayout;
+
+private:
+	nvrhi::SamplerHandle m_AnisotropicWrapSamplerUnbiased;
+	nvrhi::SamplerHandle m_AnisotropicWrapSamplerBiased;
+	float				m_MaterialMipBias = 0.0f;
+	float				m_BiasedSamplerMipBias = 0.0f;
+
+public:
 
 	CommonRenderPasses();
 
@@ -137,6 +145,9 @@ public:
 	void	Shutdown();
 
 	void	BlitTexture( nvrhi::ICommandList* commandList, const BlitParameters& params, BindingCache* bindingCache = nullptr );
+
+	// swaps m_AnisotropicWrapSampler for a copy with this mip bias (0 = the original)
+	void	SetMaterialMipBias( float bias );
 
 	// Simplified form of BlitTexture that blits the entire source texture, mip 0 slice 0, into the entire target framebuffer using a linear sampler.
 	void	BlitTexture( nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* targetFramebuffer, nvrhi::ITexture* sourceTexture, BindingCache* bindingCache = nullptr );

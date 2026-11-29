@@ -467,8 +467,9 @@ void idRenderBackend::PrepareStageTexturing( const shaderStage_t* pStage,  const
 		);
 
 		// should this be the viewport width / height instead?
-		int w = renderSystem->GetWidth();
-		int h = renderSystem->GetHeight();
+		// (the render target size: below the window size while DLSS upscales)
+		int w, h;
+		R_GetRenderTargetSize( w, h );
 
 		ALIGNTYPE16 const idRenderMatrix screenScale(
 			w,  0.0f, 0.0f, 0.0f,
@@ -5213,7 +5214,7 @@ void idRenderBackend::TemporalAAPass( const viewDef_t* _viewDef )
 
 	if( useDLSS )
 	{
-		const idVec2 jitter = GetCurrentPixelOffset( _viewDef->taaFrameCount );
+		const idVec2 jitter = GetCurrentPixelOffset( _viewDef->taaFrameCount, R_GetTAAJitterPhases( _viewDef ) );
 
 		DLSSRenderParams dlssParams;
 		dlssParams.color = globalImages->currentRenderHDRImage->GetTextureHandle();
@@ -5224,8 +5225,14 @@ void idRenderBackend::TemporalAAPass( const viewDef_t* _viewDef )
 		dlssParams.renderY = _viewDef->viewport.y1;
 		dlssParams.renderWidth = _viewDef->viewport.x2 - _viewDef->viewport.x1 + 1;
 		dlssParams.renderHeight = _viewDef->viewport.y2 - _viewDef->viewport.y1 + 1;
-		dlssParams.outputWidth = dlssParams.renderWidth;
-		dlssParams.outputHeight = dlssParams.renderHeight;
+
+		// super resolution when the view was rendered below the window size (r_dlssMode 1-4):
+		// DLSS writes the whole window sized _taaResolved. Otherwise DLAA, same size in and out.
+		const nvrhi::TextureDesc& outputDesc = dlssParams.output->getDesc();
+		const bool upscale = dlssParams.renderWidth < int( outputDesc.width ) || dlssParams.renderHeight < int( outputDesc.height );
+		dlssParams.outputWidth = upscale ? int( outputDesc.width ) : dlssParams.renderWidth;
+		dlssParams.outputHeight = upscale ? int( outputDesc.height ) : dlssParams.renderHeight;
+		dlssParams.mode = upscale ? Max( r_dlssMode.GetInteger(), ( int )DLSS_MODE_QUALITY ) : DLSS_MODE_DLAA;
 		// R_SetupProjectionMatrix shifts the image by +jitter.x pixels right and +jitter.y pixels up.
 		// DLSS wants the shift in its motion vector space, where y points down, so y flips.
 		// Verified on a frozen scene: this sign is the sharpest and closest to native of all four.
@@ -5241,6 +5248,7 @@ void idRenderBackend::TemporalAAPass( const viewDef_t* _viewDef )
 		if( done )
 		{
 			prevViewsValid = true;
+			viewUpscaledToWindow = upscale;
 
 			renderLog.CloseBlock();
 			renderLog.CloseMainBlock();
@@ -5270,11 +5278,67 @@ bool idRenderBackend::IsDLSSActive() const
 	return r_useDLSS.GetBool() && R_UseTemporalAA() && dlssPass != nullptr && dlssPass->IsAvailable();
 }
 
-idVec2 idRenderBackend::GetCurrentPixelOffset( int frameIndex ) const
+/*
+==================
+idRenderBackend::StretchViewToWindow
+
+Bilinear stretch of a view that was rendered below the window size into the window sized
+_taaResolved, for views DLSS did not upscale (DLSS failed this frame, or a view that skips the
+TAA resolve such as an RDF_NOAMBIENT GUI render) while the render targets are DLSS sized.
+==================
+*/
+void idRenderBackend::StretchViewToWindow( const viewDef_t* _viewDef )
+{
+	nvrhi::ITexture* source = globalImages->currentRenderHDRImage->GetTextureHandle();
+	const nvrhi::TextureDesc& desc = source->getDesc();
+	if( desc.sampleCount > 1 )
+	{
+		return;
+	}
+
+	renderLog.OpenBlock( "Stretch_ViewToWindow" );
+
+	BlitParameters blitParms;
+	blitParms.sourceTexture = source;
+	blitParms.sourceBox = idVec4( _viewDef->viewport.x1 / float( desc.width ), _viewDef->viewport.y1 / float( desc.height ),
+								  _viewDef->viewport.GetWidth() / float( desc.width ), _viewDef->viewport.GetHeight() / float( desc.height ) );
+	blitParms.targetFramebuffer = globalFramebuffers.taaResolvedFBO->GetApiObject();
+	blitParms.targetViewport = nvrhi::Viewport( renderSystem->GetWidth(), renderSystem->GetHeight() );
+	commonPasses.BlitTexture( commandList, blitParms, &bindingCache );
+
+	renderLog.CloseBlock();
+
+	viewUpscaledToWindow = true;
+}
+
+/*
+==================
+idRenderBackend::SetMaterialMipBias
+
+While DLSS is on, NVIDIA recommends a texture mip bias of log2( render width / output width ) - 1,
+so textures keep the detail of the output resolution: -1 for DLAA, -2 for Performance mode.
+==================
+*/
+void idRenderBackend::SetMaterialMipBias( const viewDef_t* _viewDef, bool is3D )
+{
+	float bias = 0.0f;
+
+	if( is3D && r_dlssMipBias.GetBool() && IsDLSSActive() && !( _viewDef->renderView.rdflags & RDF_IRRADIANCE ) )
+	{
+		int renderWidth, renderHeight;
+		R_GetRenderTargetSize( renderWidth, renderHeight );
+		bias = log2f( float( renderWidth ) / float( renderSystem->GetWidth() ) ) - 1.0f + r_dlssMipBiasOffset.GetFloat();
+	}
+
+	commonPasses.SetMaterialMipBias( bias );
+	idImage::SetMaterialMipBias( bias );
+}
+
+idVec2 idRenderBackend::GetCurrentPixelOffset( int frameIndex, int haltonPhases ) const
 {
 	if( taaPass )
 	{
-		return taaPass->GetCurrentPixelOffset( frameIndex );
+		return taaPass->GetCurrentPixelOffset( frameIndex, haltonPhases );
 	}
 
 	return idVec2( 0, 0 );
@@ -5816,6 +5880,9 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 
 	bool is3D = _viewDef->viewEntitys && !_viewDef->is2Dgui;
 
+	SetMaterialMipBias( _viewDef, is3D );
+	viewUpscaledToWindow = false;
+
 	// ugly but still faster than building the string
 	if( !is3D )
 	{
@@ -6079,7 +6146,7 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 			nvrhi::IFramebuffer* currentFB = ( nvrhi::IFramebuffer* )currentFrameBuffer->GetApiObject();
 			blitParms.sourceTexture = currentFB->getDesc().colorAttachments[0].texture;
 			blitParms.targetFramebuffer = globalFramebuffers.postProcFBO->GetApiObject(); // _currentRender image
-			blitParms.targetViewport = nvrhi::Viewport( renderSystem->GetWidth(), renderSystem->GetHeight() );
+			blitParms.targetViewport = nvrhi::Viewport( globalFramebuffers.postProcFBO->GetWidth(), globalFramebuffers.postProcFBO->GetHeight() );
 			commonPasses.BlitTexture( commandList, blitParms, &bindingCache );
 		}
 
@@ -6151,7 +6218,7 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 			nvrhi::IFramebuffer* currentFB = ( nvrhi::IFramebuffer* )currentFrameBuffer->GetApiObject();
 			blitParms.sourceTexture = currentFB->getDesc().colorAttachments[0].texture;
 			blitParms.targetFramebuffer = globalFramebuffers.postProcFBO->GetApiObject(); // _currentRender image
-			blitParms.targetViewport = nvrhi::Viewport( renderSystem->GetWidth(), renderSystem->GetHeight() );
+			blitParms.targetViewport = nvrhi::Viewport( globalFramebuffers.postProcFBO->GetWidth(), globalFramebuffers.postProcFBO->GetHeight() );
 			commonPasses.BlitTexture( commandList, blitParms, &bindingCache );
 		}
 
@@ -6212,8 +6279,26 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 		renderLog.OpenMainBlock( MRB_TONE_MAP_PASS );
 		renderLog.OpenBlock( "Render_ToneMapPass", colorBlue );
 
+		// the render targets are DLSS sized but DLSS did not upscale this view: stretch it instead
+		if( !viewUpscaledToWindow && !_viewDef->isSubview &&
+				globalImages->currentRenderHDRImage->GetTextureHandle()->getDesc().width < uint32_t( renderSystem->GetWidth() ) )
+		{
+			StretchViewToWindow( _viewDef );
+		}
+
+		if( viewUpscaledToWindow )
+		{
+			// from here on this view covers the window: tonemapping, and the post processing that the
+			// RC_POST_PROCESS command runs later on the same viewDef
+			idScreenRect& viewport = const_cast<viewDef_t*>( _viewDef )->viewport;
+			viewport.x1 = 0;
+			viewport.y1 = 0;
+			viewport.x2 = renderSystem->GetWidth() - 1;
+			viewport.y2 = renderSystem->GetHeight() - 1;
+		}
+
 		ToneMappingParameters parms;
-		if( R_UseTemporalAA() )
+		if( viewUpscaledToWindow || R_UseTemporalAA() )
 		{
 			toneMapPass->SimpleRender( commandList, parms, viewDef, globalImages->taaResolvedImage->GetTextureHandle(), globalFramebuffers.ldrFBO->GetApiObject() );
 		}

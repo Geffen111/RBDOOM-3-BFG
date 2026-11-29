@@ -1040,6 +1040,15 @@ public:
 	idScreenRect			renderCrops[MAX_RENDER_CROPS];
 	int						currentRenderCrop;
 
+	// DLSS super resolution renders the 3D view below the window size, into render targets of that
+	// size. All three are 0 when the 3D view renders at the window size.
+	int						dlssRenderWidth;		// DLSS input size for the frontend's next frames, set at the frame sync point
+	int						dlssRenderHeight;
+	int						frontendRenderWidth;	// size the frontend gave the 3D views of the frame it built last
+	int						frontendRenderHeight;
+	int						renderTargetWidth;		// size the 3D render targets were created at
+	int						renderTargetHeight;
+
 	// GUI drawing variables for surface creation
 	int						guiRecursionLevel;		// to prevent infinite overruns
 	uint32					currentColorNativeBytesOrder;
@@ -1304,6 +1313,9 @@ extern idCVar r_taaObjectMotionVectors;
 extern idCVar r_showMotionVectors;
 extern idCVar r_showMotionVectorsScale;
 extern idCVar r_useDLSS;
+extern idCVar r_dlssMode;
+extern idCVar r_dlssMipBias;
+extern idCVar r_dlssMipBiasOffset;
 extern idCVar r_dlssPreset;
 extern idCVar r_dlssJitterScaleX;
 extern idCVar r_dlssJitterScaleY;
@@ -1350,6 +1362,10 @@ bool R_UsePixelatedLook();
 
 bool R_UseTemporalAA();
 bool R_UseObjectMotionVectors();
+
+bool R_UseDLSSUpscaling();
+void R_GetRenderTargetSize( int& width, int& height );
+int R_GetTAAJitterPhases( const viewDef_t* viewDef );
 
 bool R_UseHiZ();
 

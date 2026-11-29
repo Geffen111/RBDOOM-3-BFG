@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014-2024 Robert Beckebans
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -424,7 +425,7 @@ void R_SetupProjectionMatrix( viewDef_t* viewDef, bool doJitter )
 
 	if( R_UseTemporalAA() && doJitter && !( viewDef->renderView.rdflags & RDF_IRRADIANCE ) )
 	{
-		idVec2 jitter = backEnd.GetCurrentPixelOffset( viewDef->taaFrameCount );
+		idVec2 jitter = backEnd.GetCurrentPixelOffset( viewDef->taaFrameCount, R_GetTAAJitterPhases( viewDef ) );
 		jitterx = jitter.x;
 		jittery = jitter.y;
 	}

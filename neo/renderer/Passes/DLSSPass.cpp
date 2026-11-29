@@ -30,6 +30,12 @@ along with Doom 3 BFG Edition Source Code.  If not, see <http://www.gnu.org/lice
 
 idCVar r_dlssLog( "r_dlssLog", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_INIT, "write NVIDIA NGX logs to <fs_savepath>/<game>/ngx (takes effect at startup)" );
 
+const char* DLSSPass::GetModeName( int mode )
+{
+	static const char* names[DLSS_MODE_COUNT] = { "DLAA", "Quality", "Balanced", "Performance", "Ultra Performance" };
+	return ( mode >= 0 && mode < DLSS_MODE_COUNT ) ? names[mode] : "unknown";
+}
+
 #if defined( USE_NGX )
 
 // The NVIDIA NGX SDK is not part of this repository. This include resolves to the
@@ -53,6 +59,23 @@ static idStr NGXResultToString( NVSDK_NGX_Result result )
 	return va( "0x%08x %s", ( unsigned int )result, str.c_str() );
 }
 
+static NVSDK_NGX_PerfQuality_Value DLSSModeToPerfQuality( int mode )
+{
+	switch( mode )
+	{
+		case DLSS_MODE_QUALITY:
+			return NVSDK_NGX_PerfQuality_Value_MaxQuality;
+		case DLSS_MODE_BALANCED:
+			return NVSDK_NGX_PerfQuality_Value_Balanced;
+		case DLSS_MODE_PERFORMANCE:
+			return NVSDK_NGX_PerfQuality_Value_MaxPerf;
+		case DLSS_MODE_ULTRA_PERFORMANCE:
+			return NVSDK_NGX_PerfQuality_Value_UltraPerformance;
+		default:
+			return NVSDK_NGX_PerfQuality_Value_DLAA;
+	}
+}
+
 struct DLSSPass::Impl
 {
 	nvrhi::IDevice*			device = nullptr;
@@ -69,7 +92,15 @@ struct DLSSPass::Impl
 	int						featureRenderHeight = 0;
 	int						featureOutputWidth = 0;
 	int						featureOutputHeight = 0;
+	int						featureMode = -1;
 	int						featurePreset = -1;
+
+	// last optimal settings query, so the per-frame call is free
+	int						optimalMode = -1;
+	int						optimalOutputWidth = 0;
+	int						optimalOutputHeight = 0;
+	int						optimalRenderWidth = 0;
+	int						optimalRenderHeight = 0;
 
 	void ReleaseFeature()
 	{
@@ -201,6 +232,14 @@ void DLSSPass::Shutdown()
 	impl->status = "shut down";
 }
 
+void DLSSPass::ReleaseFeature()
+{
+	if( impl->device )
+	{
+		impl->ReleaseFeature();
+	}
+}
+
 bool DLSSPass::IsAvailable() const
 {
 	return impl->available;
@@ -209,6 +248,56 @@ bool DLSSPass::IsAvailable() const
 const char* DLSSPass::GetStatus() const
 {
 	return impl->status.c_str();
+}
+
+bool DLSSPass::GetOptimalRenderSize( int mode, int outputWidth, int outputHeight, int& renderWidth, int& renderHeight )
+{
+	renderWidth = outputWidth;
+	renderHeight = outputHeight;
+
+	if( !impl->available || mode <= DLSS_MODE_DLAA || mode >= DLSS_MODE_COUNT )
+	{
+		return impl->available;
+	}
+
+	if( impl->optimalMode != mode || impl->optimalOutputWidth != outputWidth || impl->optimalOutputHeight != outputHeight )
+	{
+		unsigned int optimalWidth = 0, optimalHeight = 0, maxWidth = 0, maxHeight = 0, minWidth = 0, minHeight = 0;
+		float sharpness = 0.0f;
+		NVSDK_NGX_Result result = NGX_DLSS_GET_OPTIMAL_SETTINGS( impl->params, outputWidth, outputHeight, DLSSModeToPerfQuality( mode ),
+								  &optimalWidth, &optimalHeight, &maxWidth, &maxHeight, &minWidth, &minHeight, &sharpness );
+
+		impl->optimalMode = mode;
+		impl->optimalOutputWidth = outputWidth;
+		impl->optimalOutputHeight = outputHeight;
+
+		if( NVSDK_NGX_FAILED( result ) || optimalWidth == 0 || optimalHeight == 0 )
+		{
+			// the query is the documented way; the published scale factors are the fallback
+			static const float scales[DLSS_MODE_COUNT] = { 1.0f, 1.0f / 1.5f, 0.58f, 0.5f, 1.0f / 3.0f };
+			impl->optimalRenderWidth = idMath::Ftoi( outputWidth * scales[mode] + 0.5f );
+			impl->optimalRenderHeight = idMath::Ftoi( outputHeight * scales[mode] + 0.5f );
+			common->Warning( "DLSS: optimal settings query for %s failed (%s), using %dx%d", GetModeName( mode ),
+							 NGXResultToString( result ).c_str(), impl->optimalRenderWidth, impl->optimalRenderHeight );
+		}
+		else
+		{
+			impl->optimalRenderWidth = optimalWidth;
+			impl->optimalRenderHeight = optimalHeight;
+			common->Printf( "DLSS: %s at %dx%d renders %dx%d (dynamic range %dx%d .. %dx%d)\n", GetModeName( mode ), outputWidth, outputHeight,
+							optimalWidth, optimalHeight, minWidth, minHeight, maxWidth, maxHeight );
+		}
+	}
+
+	renderWidth = Max( impl->optimalRenderWidth, 32 );
+	renderHeight = Max( impl->optimalRenderHeight, 32 );
+	return true;
+}
+
+static bool TextureCovers( nvrhi::ITexture* texture, int width, int height )
+{
+	const nvrhi::TextureDesc& desc = texture->getDesc();
+	return int( desc.width ) >= width && int( desc.height ) >= height;
 }
 
 bool DLSSPass::Render( nvrhi::ICommandList* commandList, const DLSSRenderParams& p )
@@ -224,6 +313,15 @@ bool DLSSPass::Render( nvrhi::ICommandList* commandList, const DLSSRenderParams&
 		return false;
 	}
 
+	// DLSS upscales, it does not downscale; and in the frame where the render size changes the
+	// view and its render targets can briefly disagree
+	if( p.renderWidth > p.outputWidth || p.renderHeight > p.outputHeight ||
+			!TextureCovers( p.color, p.renderWidth, p.renderHeight ) || !TextureCovers( p.depth, p.renderWidth, p.renderHeight ) ||
+			!TextureCovers( p.motionVectors, p.renderWidth, p.renderHeight ) || !TextureCovers( p.output, p.outputWidth, p.outputHeight ) )
+	{
+		return false;
+	}
+
 	ID3D12GraphicsCommandList* d3dCommandList = static_cast<ID3D12GraphicsCommandList*>( commandList->getNativeObject( nvrhi::ObjectTypes::D3D12_GraphicsCommandList ).pointer );
 	if( !d3dCommandList )
 	{
@@ -233,18 +331,25 @@ bool DLSSPass::Render( nvrhi::ICommandList* commandList, const DLSSRenderParams&
 	bool reset = p.reset;
 
 	if( !impl->feature || impl->featureRenderWidth != p.renderWidth || impl->featureRenderHeight != p.renderHeight ||
-			impl->featureOutputWidth != p.outputWidth || impl->featureOutputHeight != p.outputHeight || impl->featurePreset != p.preset )
+			impl->featureOutputWidth != p.outputWidth || impl->featureOutputHeight != p.outputHeight ||
+			impl->featureMode != p.mode || impl->featurePreset != p.preset )
 	{
 		impl->ReleaseFeature();
 
-		NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, ( unsigned int )Max( p.preset, 0 ) );
+		// DLSS picks the preset hint that matches the quality mode, so set them all
+		const unsigned int preset = ( unsigned int )Max( p.preset, 0 );
+		NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, preset );
+		NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality, preset );
+		NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced, preset );
+		NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance, preset );
+		NVSDK_NGX_Parameter_SetUI( impl->params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance, preset );
 
 		NVSDK_NGX_DLSS_Create_Params createParams = {};
 		createParams.Feature.InWidth = p.renderWidth;
 		createParams.Feature.InHeight = p.renderHeight;
 		createParams.Feature.InTargetWidth = p.outputWidth;
 		createParams.Feature.InTargetHeight = p.outputHeight;
-		createParams.Feature.InPerfQualityValue = NVSDK_NGX_PerfQuality_Value_DLAA;
+		createParams.Feature.InPerfQualityValue = DLSSModeToPerfQuality( p.mode );
 
 		// colour is linear HDR (before tonemapping), motion vectors are at render resolution and
 		// computed from unjittered matrices, depth is standard 0 = near .. 1 = far
@@ -267,10 +372,12 @@ bool DLSSPass::Render( nvrhi::ICommandList* commandList, const DLSSRenderParams&
 		impl->featureRenderHeight = p.renderHeight;
 		impl->featureOutputWidth = p.outputWidth;
 		impl->featureOutputHeight = p.outputHeight;
+		impl->featureMode = p.mode;
 		impl->featurePreset = p.preset;
 		reset = true;
 
-		common->Printf( "DLSS: created DLAA feature %dx%d -> %dx%d, preset %d\n", p.renderWidth, p.renderHeight, p.outputWidth, p.outputHeight, p.preset );
+		common->Printf( "DLSS: created %s feature %dx%d -> %dx%d, preset %d\n", GetModeName( p.mode ), p.renderWidth, p.renderHeight,
+						p.outputWidth, p.outputHeight, p.preset );
 	}
 
 	// DLSS expects its inputs readable by a compute shader and the output in UAV state,
@@ -337,6 +444,10 @@ void DLSSPass::Shutdown()
 {
 }
 
+void DLSSPass::ReleaseFeature()
+{
+}
+
 bool DLSSPass::IsAvailable() const
 {
 	return false;
@@ -345,6 +456,13 @@ bool DLSSPass::IsAvailable() const
 const char* DLSSPass::GetStatus() const
 {
 	return "this build was compiled without DLSS (configure CMake with -DUSE_NGX=ON -DNGX_SDK_PATH=<your DLSS SDK>)";
+}
+
+bool DLSSPass::GetOptimalRenderSize( int mode, int outputWidth, int outputHeight, int& renderWidth, int& renderHeight )
+{
+	renderWidth = outputWidth;
+	renderHeight = outputHeight;
+	return false;
 }
 
 bool DLSSPass::Render( nvrhi::ICommandList* commandList, const DLSSRenderParams& params )

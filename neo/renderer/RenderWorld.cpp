@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014-2016 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -1056,6 +1057,20 @@ void idRenderWorldLocal::RenderScene( const renderView_t* renderView )
 		tr.CropRenderSize( 0, 0, windowWidth, windowHeight, true );
 		tr.GetCroppedViewport( &parms->viewport );
 	}
+	else if( R_UseDLSSUpscaling() && tr.dlssRenderWidth > 0 && tr.dlssRenderHeight > 0 )
+	{
+		// DLSS super resolution: render at the DLSS input size into render targets of exactly that
+		// size (resized at the frame sync point to match), anchored at the top left so that nested
+		// subview crops land inside them. DLSS then writes the window sized image.
+		windowWidth = tr.dlssRenderWidth;
+		windowHeight = tr.dlssRenderHeight;
+
+		tr.CropRenderSize( 0, 0, windowWidth, windowHeight, true );
+		tr.GetCroppedViewport( &parms->viewport );
+
+		tr.frontendRenderWidth = windowWidth;
+		tr.frontendRenderHeight = windowHeight;
+	}
 	else
 	{
 		tr.PerformResolutionScaling( windowWidth, windowHeight );
@@ -1068,6 +1083,9 @@ void idRenderWorldLocal::RenderScene( const renderView_t* renderView )
 		}
 		tr.CropRenderSize( windowWidth, windowHeight );
 		tr.GetCroppedViewport( &parms->viewport );
+
+		tr.frontendRenderWidth = 0;
+		tr.frontendRenderHeight = 0;
 	}
 
 	// the scissor bounds may be shrunk in subviews even if
