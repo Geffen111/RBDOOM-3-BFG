@@ -38,6 +38,7 @@ idCVar r_rtReflectionsIntensity( "r_rtReflectionsIntensity", "1", CVAR_RENDERER 
 idCVar r_rtReflectionsScreenReuse( "r_rtReflectionsScreenReuse", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "a reflection hit the lit scene shows on screen takes its colour instead of being lit again" );
 idCVar r_rtReflectionsShadows( "r_rtReflectionsShadows", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "trace shadow rays from the reflection hits to the lights" );
 idCVar r_rtReflectionsAmbient( "r_rtReflectionsAmbient", "1", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "scales the probe ambient light off screen reflection hits get; 1 = as the lit scene gets it", 0.0f, 4.0f );
+idCVar r_rtReflectionsRRHitDistance( "r_rtReflectionsRRHitDistance", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "give DLSS Ray Reconstruction the reflection rays' hit distance, so it can reproject reflections as the camera moves" );
 idCVar r_rtReflectionsDistance( "r_rtReflectionsDistance", "4096", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "how far a reflection ray looks, in game units", 64.0f, 65536.0f );
 idCVar r_rtReflectionsDebug( "r_rtReflectionsDebug", "0", CVAR_RENDERER | CVAR_INTEGER | CVAR_NEW, "1 = what the rays hit (albedo off screen, the scene blue tinted where reused, misses magenta), 2 = the reflected light, 3 = what is added to the scene, 4 = hit distance, reuse and misses, 5 = whether the normal faces the eye", 0, 5 );
 
@@ -147,7 +148,8 @@ bool RTReflectionsPass::InitPipelines( nvrhi::IBindingLayout* bindless )
 		nvrhi::BindingLayoutItem::Texture_SRV( 2 ),
 		nvrhi::BindingLayoutItem::Texture_SRV( 3 ),
 		nvrhi::BindingLayoutItem::Texture_SRV( 4 ),
-		nvrhi::BindingLayoutItem::Texture_UAV( 0 )
+		nvrhi::BindingLayoutItem::Texture_UAV( 0 ),
+		nvrhi::BindingLayoutItem::Texture_UAV( 1 )		// specular hit distance for Ray Reconstruction
 	};
 
 	if( !CreateShader( trace, "builtin/rt/reflections_trace", traceLayout, bindless ) ||
@@ -186,6 +188,7 @@ void RTReflectionsPass::CreateTargets( int width, int height )
 	hitNormal = make( nvrhi::Format::RGBA16_FLOAT, "RTReflectionHitNormal" );
 	hitAlbedo = make( nvrhi::Format::RGBA16_FLOAT, "RTReflectionHitAlbedo" );
 	radiance = make( nvrhi::Format::RGBA16_FLOAT, "RTReflectionRadiance" );
+	hitDistance = make( nvrhi::Format::R32_FLOAT, "RTReflectionHitDistance" );
 	targetWidth = width;
 	targetHeight = height;
 }
@@ -194,6 +197,7 @@ bool RTReflectionsPass::Trace( nvrhi::ICommandList* commandList, const viewDef_t
 							   nvrhi::ITexture* normalRoughness, nvrhi::ITexture* specularAlbedo, nvrhi::ITexture* sceneColor, uint32_t frame )
 {
 	traced = false;
+	composited = false;
 	numLights = 0;
 	scene = _scene;
 
@@ -336,7 +340,8 @@ void RTReflectionsPass::Composite( nvrhi::ICommandList* commandList, nvrhi::ITex
 		nvrhi::BindingSetItem::Texture_SRV( 2, normalRoughnessTexture ),
 		nvrhi::BindingSetItem::Texture_SRV( 3, hitAlbedo ),
 		nvrhi::BindingSetItem::Texture_SRV( 4, hitPosition ),
-		nvrhi::BindingSetItem::Texture_UAV( 0, color )
+		nvrhi::BindingSetItem::Texture_UAV( 0, color ),
+		nvrhi::BindingSetItem::Texture_UAV( 1, hitDistance )
 	};
 
 	nvrhi::ComputeState state;
@@ -344,4 +349,5 @@ void RTReflectionsPass::Composite( nvrhi::ICommandList* commandList, nvrhi::ITex
 	state.bindings = { bindingCache->GetOrCreateBindingSet( bindings, composite.bindingLayout ) };
 	commandList->setComputeState( state );
 	commandList->dispatch( ( targetWidth + 7 ) / 8, ( targetHeight + 7 ) / 8, 1 );
+	composited = true;
 }

@@ -73,6 +73,12 @@ struct DLSSRenderParams
 	nvrhi::ITexture*	diffuseAlbedo = nullptr;
 	nvrhi::ITexture*	specularAlbedo = nullptr;
 	int					rrPreset = 0;				// 0 = default, otherwise NVSDK_NGX_RayReconstruction_Hint_Render_Preset value
+	// fork: optional, for reprojecting reflections: world distance from each pixel's surface to its
+	// reflection ray's hit (R32F, render size), with the unjittered world to view and view to clip
+	// matrices (OpenGL column major arrays, which is the row major row vector layout NGX takes)
+	nvrhi::ITexture*	specularHitDistance = nullptr;
+	const float*		worldToView = nullptr;
+	const float*		viewToClip = nullptr;
 	float				frameTimeMs = 0.0f;
 };
 

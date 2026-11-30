@@ -109,6 +109,14 @@ public:
 		return hitPosition;
 	}
 
+	// fork: the specular hit distance Ray Reconstruction takes (R32F, render size): world distance from
+	// the surface to the reflection ray's hit, the trace distance for misses, 0 where no ray was
+	// traced. Null unless this view's Composite wrote it.
+	nvrhi::ITexture*		GetHitDistanceTexture() const
+	{
+		return composited ? hitDistance.Get() : nullptr;
+	}
+
 private:
 	struct ComputeShader
 	{
@@ -138,6 +146,7 @@ private:
 	nvrhi::TextureHandle	hitNormal;
 	nvrhi::TextureHandle	hitAlbedo;
 	nvrhi::TextureHandle	radiance;
+	nvrhi::TextureHandle	hitDistance;
 	int						targetWidth = 0;
 	int						targetHeight = 0;
 
@@ -147,6 +156,7 @@ private:
 	nvrhi::ITexture*		normalRoughnessTexture = nullptr;
 	int						numLights = 0;
 	bool					traced = false;
+	bool					composited = false;	// Composite wrote this view's hit distance
 };
 
 #endif

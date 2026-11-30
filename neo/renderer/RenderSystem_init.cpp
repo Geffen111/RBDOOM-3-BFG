@@ -1849,6 +1849,11 @@ static void R_RTStatus_f( const idCmdArgs& args )
 						scene->skinnedRejectedEntity, scene->skinnedRejectedMaterial );
 		common->Printf( "skinned BLASes    : %d kept as they were, %d refitted, %d built\n", scene->skinnedKept, scene->skinnedRefit, scene->skinnedBuilt );
 	}
+	if( R_UseRTReflections() )
+	{
+		common->Printf( "reflection lights : %d view lights, %d out of view, %d light stage dispatches\n", backEnd.rtReflectionsViewLights,
+						backEnd.rtReflectionsExtraLights, backEnd.rtReflectionsLightDispatches );
+	}
 	if( r_rtShadows.GetBool() && !r_useShadowAtlas.GetBool() )
 	{
 		common->Printf( "r_rtShadows is set, but ray traced shadows build on the shadow atlas: set r_useShadowAtlas 1\n" );

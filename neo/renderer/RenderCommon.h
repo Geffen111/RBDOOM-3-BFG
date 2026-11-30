@@ -576,6 +576,11 @@ struct viewDef_t
 	const idRenderModel**	rtAreaModels;
 	int					numRTAreaModels;
 
+	// fork: lights near the view that light no visible surface, for the reflection hits they light
+	// (a lamp behind the camera); NULL when reflections are off. See R_AddRTReflectionLights
+	struct rtReflectionLight_t*	rtExtraLights;
+	int					numRTExtraLights;
+
 	idVec3				initialViewAreaOrigin;
 	// Used to find the portalArea that view flooding will take place from.
 	// for a normal view, the initialViewOrigin will be renderView.viewOrg,
@@ -1630,6 +1635,18 @@ ID_INLINE bool R_CullModelBoundsToLight( const idRenderLightLocal* light, const 
 }
 
 void R_AddLights();
+void R_AddRTReflectionLights();	// fork
+
+// fork: a light outside the view lists, with what the reflection light pass needs of it
+struct rtReflectionLight_t
+{
+	idVec3				origin;
+	idPlane				lightProject[4];
+	idImage*			falloffImage;
+	const idMaterial*	lightShader;
+	const float*		shaderRegisters;
+	bool				castsShadows;
+};
 void R_OptimizeViewLightsList();
 
 /*

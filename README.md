@@ -211,8 +211,8 @@ This work also fixed an engine bug: the binding set cache compared each request 
 `r_rtReflections 1`, or "Ray Traced Reflections" in System Options (DX12, a GPU with DXR 1.1). Glossy surfaces reflect the level instead of a generic environment probe. Three compute passes run after the opaque scene is lit, before the fog and translucent surfaces (`neo/renderer/Passes/RTReflectionsPass.cpp`, `builtin/rt/reflections_*.cs.hlsl`):
 
 1. **Trace.** Each pixel with a roughness below `r_rtReflectionsMaxRoughness` traces one ray into the ray-traced scene, from the normal, roughness and specular albedo the Ray Reconstruction guide pass writes. With Ray Reconstruction the ray samples the GGX lobe, a new sample each frame, and Ray Reconstruction averages them. Without it, rays take the mirror direction only, on surfaces up to `r_rtReflectionsMaxRoughnessNoRR` (0.3). Rays leave above the surface's real plane (from the depth buffer), as normal maps often send a mirror ray into the surface at grazing angles. Alpha-tested surfaces such as grates are tested against their texture, so rays pass through their holes.
-2. **Shade.** A hit that the lit scene shows on screen takes its colour, which already has every Doom 3 lighting effect in it. Other hits are lit like the interaction passes light surfaces: one dispatch per light stage of the view, with the light's projection and falloff textures, its colour and a shadow ray (diffuse only). They also get what their material gives off (lamps, screens) and the irradiance probe's ambient light, as the lit scene gets it. Rays that leave the level take the radiance probe.
-3. **Composite.** The reflected light times each pixel's specular albedo is added to the HDR scene. The ambient pass fades its probe specular out by the same weight, so the two do not add up.
+2. **Shade.** A hit that the lit scene shows on screen takes its colour, which already has every Doom 3 lighting effect in it. Other hits are lit like the interaction passes light surfaces: one dispatch per light stage, with the light's projection and falloff textures, its colour and a shadow ray (diffuse only). The lights are the view's, plus the nearest lights that light nothing in view (a lamp behind the camera), up to `r_rtReflectionsExtraLights`, in areas connected to the view and within `r_rtReflectionsLightDistance` of it (`R_AddRTReflectionLights`). They also get what their material gives off (lamps, screens) and the irradiance probe's ambient light, as the lit scene gets it. Rays that leave the level take the radiance probe.
+3. **Composite.** The reflected light times each pixel's specular albedo is added to the HDR scene. The ambient pass fades its probe specular out by the same weight, so the two do not add up. The composite also writes each ray's hit distance, which Ray Reconstruction gets with the unjittered view and projection matrices, so it can reproject reflections as the camera moves and judge how sharp they should be.
 
 What the rays see:
 - static models, movers, and skinned characters that cast shadows into the view's lights;
@@ -221,7 +221,7 @@ What the rays see:
 
 Hit shading needs the surface's texture coordinates and material at any hit, so the ray-traced scene now keeps one geometry per surface, with a geometry table, a material table (first diffuse stage, alpha test, first additive or unlit stage as emission) and a bindless descriptor table of the textures and buffers they use (`RayTracingScene`, `builtin/rt/rt_tables.inc.hlsl`).
 
-Not reflected yet: translucent surfaces (glass, particles, decals), entities outside the view other than the world, and characters that cast no shadow into a view light. Off-screen hits are lit only by the lights of the view, so a light behind the camera does not light what the reflections show there. Ray Reconstruction does not get the reflection hit distance yet. Vulkan is not supported.
+Not reflected yet: translucent surfaces (glass, particles, decals), entities outside the view other than the world, and characters that cast no shadow into a view light. Vulkan is not supported.
 
 | Cvar | Default | Purpose |
 |------|---------|---------|
@@ -233,9 +233,14 @@ Not reflected yet: translucent surfaces (glass, particles, decals), entities out
 | `r_rtReflectionsShadows` | `1` | Shadow rays from off-screen hits to the lights |
 | `r_rtReflectionsAmbient` | `1` | Scales the probe ambient off-screen hits get; 1 = as the lit scene gets it |
 | `r_rtReflectionsDistance` | `4096` | How far a ray looks, in game units |
+| `r_rtReflectionsExtraLights` | `8` | How many lights that light nothing in view also light the reflection hits, nearest first; 0 = only the view's lights |
+| `r_rtReflectionsLightDistance` | `1024` | How far from the view such lights may be, in game units |
+| `r_rtReflectionsRRHitDistance` | `1` | Give Ray Reconstruction the rays' hit distance |
 | `r_rtReflectionsDebug` | `0` | 1 what the rays hit, 2 the reflected light, 3 what is added, 4 hit distance and screen reuse, 5 normals facing the eye. Under Ray Reconstruction these views come out with the scene's own texture detail, because Ray Reconstruction rebuilds detail from its albedo guide; use them with DLSS off. |
 
 Tested on alphalabs1 on the RTX 5090. Cost at 3840x2160 with DLSS Quality and Ray Reconstruction, ray-traced shadows and fog on: +0.45 ms (4.58 to 5.03 ms, two runs of 230 frames each). The corridor's metal walls are fairly rough, so there the reflections are soft and subtle. Smoother floors and panels elsewhere should show them more, but they have not been looked at yet.
+
+Lights out of view and the hit distance for Ray Reconstruction were tested in the same corridor. With a light spawned behind the camera, `rtStatus` reports 7 lights out of view lighting reflection hits (8 at most); the reflected light (`r_rtReflectionsDebug 2`, TAA) changes where rays point back at them, here mostly along the near wall. With the hit distance, Ray Reconstruction's still image changes a little (crisper highlights on the wall panels); a sideways strafe looked clean with and without it, as the reflections in this rough corridor are faint. Cost at 3840x2160 (same settings, two runs each): 8 lights out of view +0.21 ms (4.98 to 5.20 ms), the hit distance +0.02 ms.
 
 ## Volumetric lighting and fog
 

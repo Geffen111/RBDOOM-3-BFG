@@ -869,6 +869,9 @@ void R_RenderView( viewDef_t* parms )
 	{
 		tr.viewDef->rtAreaModels = tr.viewDef->renderWorld->areaModels.Ptr();
 		tr.viewDef->numRTAreaModels = tr.viewDef->renderWorld->areaModels.Num();
+
+		// and the lights near the view that light nothing in it
+		R_AddRTReflectionLights();
 	}
 
 	// build up the GUIs on world surfaces

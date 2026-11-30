@@ -492,6 +492,10 @@ bool DLSSPass::Render( nvrhi::ICommandList* commandList, const DLSSRenderParams&
 		commandList->setTextureState( p.normalRoughness, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource );
 		commandList->setTextureState( p.diffuseAlbedo, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource );
 		commandList->setTextureState( p.specularAlbedo, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource );
+		if( p.specularHitDistance )
+		{
+			commandList->setTextureState( p.specularHitDistance, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource );
+		}
 	}
 	commandList->setTextureState( p.output, nvrhi::AllSubresources, nvrhi::ResourceStates::UnorderedAccess );
 	commandList->commitBarriers();
@@ -513,6 +517,12 @@ bool DLSSPass::Render( nvrhi::ICommandList* commandList, const DLSSRenderParams&
 		evalParams.pInRoughness = native( p.normalRoughness );
 		evalParams.pInDiffuseAlbedo = native( p.diffuseAlbedo );
 		evalParams.pInSpecularAlbedo = native( p.specularAlbedo );
+		if( p.specularHitDistance && p.worldToView && p.viewToClip )
+		{
+			evalParams.pInSpecularHitDistance = native( p.specularHitDistance );
+			evalParams.pInWorldToViewMatrix = const_cast<float*>( p.worldToView );
+			evalParams.pInViewToClipMatrix = const_cast<float*>( p.viewToClip );
+		}
 		evalParams.InJitterOffsetX = p.jitterX;
 		evalParams.InJitterOffsetY = p.jitterY;
 		evalParams.InRenderSubrectDimensions.Width = p.renderWidth;

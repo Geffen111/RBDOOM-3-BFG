@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2013-2024 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -696,6 +697,143 @@ void R_AddLights()
 R_OptimizeViewLightsList
 =====================
 */
+/*
+=====================
+R_AddRTReflectionLights
+
+fork: ray traced reflections show surfaces out of view, lit by lights that may light nothing in
+view and so are not view lights (a lamp behind the camera). Collect the nearest ones in areas
+connected to the view, with their shader registers evaluated as R_AddSingleLight does, for the
+backend's reflection light pass.
+=====================
+*/
+idCVar r_rtReflectionsExtraLights( "r_rtReflectionsExtraLights", "8", CVAR_RENDERER | CVAR_INTEGER | CVAR_NEW, "how many lights that light nothing in view also light the reflection hits, nearest first; 0 = only the view's lights", 0, 64 );
+idCVar r_rtReflectionsLightDistance( "r_rtReflectionsLightDistance", "1024", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "how far from the view (to the light's volume) such lights may be, in game units", 0.0f, 16384.0f );
+
+void R_AddRTReflectionLights()
+{
+	viewDef_t* viewDef = tr.viewDef;
+	viewDef->rtExtraLights = NULL;
+	viewDef->numRTExtraLights = 0;
+
+	const int maxLights = r_rtReflectionsExtraLights.GetInteger();
+	if( maxLights <= 0 || viewDef->renderWorld == NULL )
+	{
+		return;
+	}
+
+	const idVec3& viewOrigin = viewDef->renderView.vieworg;
+	const float maxDistance = r_rtReflectionsLightDistance.GetFloat();
+
+	struct candidate_t
+	{
+		idRenderLightLocal*	light;
+		float				distance;
+	};
+	idList<candidate_t> candidates;
+
+	const idRenderWorldLocal* world = viewDef->renderWorld;
+	for( int i = 0; i < world->lightDefs.Num(); i++ )
+	{
+		idRenderLightLocal* light = world->lightDefs[i];
+		if( light == NULL || light->lightShader == NULL || light->viewCount == tr.viewCount )
+		{
+			continue;	// gone, or already a view light
+		}
+		if( light->lightShader->IsFogLight() || light->lightShader->IsBlendLight() || light->falloffImage == NULL )
+		{
+			continue;
+		}
+		if( light->areaNum != -1 && viewDef->connectedAreas != NULL && !viewDef->connectedAreas[ light->areaNum ] )
+		{
+			continue;	// behind a closed door or not reachable from the view
+		}
+		if( light->parms.suppressLightInViewID && light->parms.suppressLightInViewID == viewDef->renderView.viewID )
+		{
+			continue;
+		}
+		if( light->parms.allowLightInViewID && light->parms.allowLightInViewID != viewDef->renderView.viewID )
+		{
+			continue;
+		}
+
+		// distance from the view to the light's volume
+		const idBounds& bounds = light->globalLightBounds;
+		float distanceSqr = 0.0f;
+		for( int axis = 0; axis < 3; axis++ )
+		{
+			const float below = bounds[0][axis] - viewOrigin[axis];
+			const float above = viewOrigin[axis] - bounds[1][axis];
+			const float outside = Max( Max( below, above ), 0.0f );
+			distanceSqr += outside * outside;
+		}
+		if( distanceSqr > maxDistance * maxDistance )
+		{
+			continue;
+		}
+
+		candidate_t c;
+		c.light = light;
+		c.distance = distanceSqr;
+		candidates.Append( c );
+	}
+
+	if( candidates.Num() == 0 )
+	{
+		return;
+	}
+
+	std::sort( candidates.Ptr(), candidates.Ptr() + candidates.Num(), []( const candidate_t & a, const candidate_t & b )
+	{
+		return a.distance < b.distance;
+	} );
+
+	const int count = Min( candidates.Num(), maxLights );
+	rtReflectionLight_t* lights = ( rtReflectionLight_t* )R_FrameAlloc( count * sizeof( rtReflectionLight_t ), FRAME_ALLOC_VIEW_LIGHT );
+	int numLights = 0;
+
+	for( int i = 0; i < candidates.Num() && numLights < count; i++ )
+	{
+		const idRenderLightLocal* light = candidates[i].light;
+		const idMaterial* lightShader = light->lightShader;
+
+		float* lightRegs = ( float* )R_FrameAlloc( lightShader->GetNumRegisters() * sizeof( float ), FRAME_ALLOC_SHADER_REGISTER );
+		lightShader->EvaluateRegisters( lightRegs, light->parms.shaderParms, viewDef->renderView.shaderParms,
+										viewDef->renderView.time[0] * 0.001f, light->parms.referenceSound );
+
+		// skip lights that are switched off or flashed off, as R_AddSingleLight does
+		bool lit = false;
+		for( int stageNum = 0; stageNum < lightShader->GetNumStages() && !lit; stageNum++ )
+		{
+			const shaderStage_t* stage = lightShader->GetStage( stageNum );
+			if( !lightRegs[ stage->conditionRegister ] )
+			{
+				continue;
+			}
+			const int* registers = stage->color.registers;
+			lit = lightRegs[ registers[0] ] >= 0.001f || lightRegs[ registers[1] ] >= 0.001f || lightRegs[ registers[2] ] >= 0.001f;
+		}
+		if( !lit )
+		{
+			continue;
+		}
+
+		rtReflectionLight_t& l = lights[ numLights++ ];
+		l.origin = light->globalLightOrigin;
+		for( int j = 0; j < 4; j++ )
+		{
+			l.lightProject[j] = light->lightProject[j];
+		}
+		l.falloffImage = light->falloffImage;
+		l.lightShader = lightShader;
+		l.shaderRegisters = lightRegs;
+		l.castsShadows = light->LightCastsShadows();
+	}
+
+	viewDef->rtExtraLights = lights;
+	viewDef->numRTExtraLights = numLights;
+}
+
 void R_OptimizeViewLightsList()
 {
 	// go through each visible light

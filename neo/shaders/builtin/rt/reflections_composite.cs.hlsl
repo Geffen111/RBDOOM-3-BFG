@@ -36,6 +36,7 @@ Texture2D<float4>		t_HitAlbedo			: register( t3 );
 Texture2D<float4>		t_HitPosition		: register( t4 );
 
 RWTexture2D<float4>		u_Color				: register( u0 );
+RWTexture2D<float>		u_HitDistance		: register( u1 );	// Ray Reconstruction's specular hit distance
 
 // 1 below 80% of the maximum roughness, fading to 0 at it; ambient_lighting_IBL uses the same
 float ReflectionWeight( float roughness, float maxRoughness )
@@ -54,6 +55,19 @@ void main( uint3 threadId : SV_DispatchThreadID )
 
 	float4 albedoFlag = t_HitAlbedo[ pixel ];
 	int debug = int( g_Reflect.params.w );
+
+	// world distance from the surface to what the ray hit: the trace distance for a miss, 0 where no
+	// ray was traced (Ray Reconstruction reprojects the reflection with it)
+	float hitDistance = 0.0;
+	if( albedoFlag.a == HIT_MISS )
+	{
+		hitDistance = g_Reflect.params2.x;
+	}
+	else if( albedoFlag.a != HIT_NONE )
+	{
+		hitDistance = max( t_HitPosition[ pixel ].w, 0.0 );
+	}
+	u_HitDistance[ pixel ] = hitDistance;
 
 	if( albedoFlag.a == HIT_NONE )
 	{

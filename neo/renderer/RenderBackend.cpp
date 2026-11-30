@@ -5420,26 +5420,24 @@ void idRenderBackend::DrawRTReflections( const viewDef_t* _viewDef )
 	{
 		const float lightScale = r_lightScale.GetFloat();
 
-		for( const viewLight_t* vLight = _viewDef->viewLights; vLight != NULL; vLight = vLight->next )
+		// one dispatch per light stage, like the interaction passes
+		auto addLight = [&]( const idMaterial * lightShader, const float* lightRegs, idImage * falloffImage, const idVec3 & origin, const idPlane * lightProject, bool shadow )
 		{
-			const idMaterial* lightShader = vLight->lightShader;
 			if( lightShader->IsFogLight() || lightShader->IsBlendLight() )
 			{
-				continue;
+				return;
 			}
 
 			RTReflectionLight light;
-			light.falloffImage = vLight->falloffImage ? ( nvrhi::ITexture* )vLight->falloffImage->GetTextureHandle() : nullptr;
+			light.falloffImage = falloffImage ? ( nvrhi::ITexture* )falloffImage->GetTextureHandle() : nullptr;
 			if( light.falloffImage == nullptr )
 			{
-				continue;
+				return;
 			}
-			light.origin = vLight->globalLightOrigin;
+			light.origin = origin;
 			light.ambient = lightShader->IsAmbientLight();
-			light.shadow = vLight->shadowLOD > -1;
+			light.shadow = shadow;
 
-			// one dispatch per light stage, like the interaction passes
-			const float* lightRegs = vLight->shaderRegisters;
 			for( int lightStageNum = 0; lightStageNum < lightShader->GetNumStages(); lightStageNum++ )
 			{
 				const shaderStage_t* lightStage = lightShader->GetStage( lightStageNum );
@@ -5465,7 +5463,7 @@ void idRenderBackend::DrawRTReflections( const viewDef_t* _viewDef )
 
 				for( int i = 0; i < 4; i++ )
 				{
-					light.projection[i] = vLight->lightProject[i];
+					light.projection[i] = lightProject[i];
 				}
 				if( lightStage->texture.hasMatrix )
 				{
@@ -5476,7 +5474,23 @@ void idRenderBackend::DrawRTReflections( const viewDef_t* _viewDef )
 
 				rtReflectionsPass->AddLight( commandList, light );
 			}
+		};
+
+		rtReflectionsViewLights = 0;
+		for( const viewLight_t* vLight = _viewDef->viewLights; vLight != NULL; vLight = vLight->next )
+		{
+			addLight( vLight->lightShader, vLight->shaderRegisters, vLight->falloffImage, vLight->globalLightOrigin, vLight->lightProject, vLight->shadowLOD > -1 );
+			rtReflectionsViewLights++;
 		}
+
+		// lights near the view that light nothing in it, for the hits out of view (R_AddRTReflectionLights)
+		for( int i = 0; i < _viewDef->numRTExtraLights; i++ )
+		{
+			const rtReflectionLight_t& l = _viewDef->rtExtraLights[i];
+			addLight( l.lightShader, l.shaderRegisters, l.falloffImage, l.origin, l.lightProject, l.castsShadows );
+		}
+		rtReflectionsExtraLights = _viewDef->numRTExtraLights;
+		rtReflectionsLightDispatches = rtReflectionsPass->GetNumLights();
 
 		rtReflectionsPass->Composite( commandList, colorTexture );
 	}
@@ -5867,6 +5881,15 @@ void idRenderBackend::TemporalAAPass( const viewDef_t* _viewDef )
 			dlssParams.diffuseAlbedo = globalImages->rrDiffuseAlbedoImage->GetTextureHandle();
 			dlssParams.specularAlbedo = globalImages->rrSpecularAlbedoImage->GetTextureHandle();
 			dlssParams.rrPreset = r_dlssRRPreset.GetInteger();
+
+			// fork: the reflections' hit distance, so Ray Reconstruction can reproject them
+			extern idCVar r_rtReflectionsRRHitDistance;
+			if( rtReflectionsActive && rtReflectionsPass != nullptr && rtReflectionsPass->GetHitDistanceTexture() != nullptr && r_rtReflectionsRRHitDistance.GetBool() )
+			{
+				dlssParams.specularHitDistance = rtReflectionsPass->GetHitDistanceTexture();
+				dlssParams.worldToView = _viewDef->worldSpace.modelViewMatrix;
+				dlssParams.viewToClip = _viewDef->unjitteredProjectionMatrix;
+			}
 
 			// debug: show a guide, stretched to the window like a view DLSS did not upscale
 			if( r_dlssRRShowGuide.GetInteger() > 0 )
