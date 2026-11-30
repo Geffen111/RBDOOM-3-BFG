@@ -1,5 +1,6 @@
 /*
 * Copyright (c) 2014-2021, NVIDIA CORPORATION. All rights reserved.
+* Copyright (C) 2026 Geffen111
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -44,4 +45,9 @@ struct ToneMappingConstants
 
 	idVec2 colorLUTTextureSize;
 	idVec2 colorLUTTextureSizeInv;
+
+	// fork: HDR output. x = 1 on, y = the knee's scaled luminance, z = the curve there, w = the peak
+	// in units of SDR white; hdrParams2.x = the curve's slope at the knee, y = scene / GUI paper white
+	idVec4 hdrParams;
+	idVec4 hdrParams2;
 };

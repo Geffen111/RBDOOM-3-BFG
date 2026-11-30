@@ -1,5 +1,6 @@
 /*
 * Copyright (c) 2014-2021, NVIDIA CORPORATION. All rights reserved.
+* Copyright (C) 2026 Geffen111
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -61,6 +62,51 @@ float Luminance( float3 color )
 	return 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
 }
 
+// fork: ACESFilm without the final clamp, for HDR output (it levels off at 2.51 / 2.43)
+float3 ACESFilmHDR( float3 x )
+{
+	float a = 2.51;
+	float b = 0.03;
+	float c = 2.43;
+	float d = 0.59;
+	float e = 0.14;
+	x = max( x, 0.0 );
+	return ( x * ( a * x + b ) ) / ( x * ( c * x + d ) + e );
+}
+
+// fork: the luminance ConvertToLDR scales a colour by, after exposure and before its curve
+float ScaledLuminance( float3 color )
+{
+	float adaptedLuminance = asfloat( t_Exposure[0] );
+	if( adaptedLuminance <= 0 )
+	{
+		adaptedLuminance = g_ToneMapping.minAdaptedLuminance;
+	}
+	return g_ToneMapping.exposureScale * Luminance( color ) / adaptedLuminance;
+}
+
+// fork: the SDR curve of a grey of scaled luminance s (ConvertToLDR, then ACESFilm), and the HDR
+// curve: the same up to the knee, then a shoulder with the same slope that levels off at the peak
+float SDRCurve( float s )
+{
+	float mapped = ( s * ( 1 + s * g_ToneMapping.whitePointInvSquared ) ) / ( 1 + s );
+	return ACESFilmHDR( mapped.xxx ).x;
+}
+
+float HDRCurve( float s, float sdr )
+{
+	const float kneeIn = g_ToneMapping.hdrParams.y;
+	const float kneeOut = g_ToneMapping.hdrParams.z;
+	const float peak = g_ToneMapping.hdrParams.w;
+	const float slope = g_ToneMapping.hdrParams2.x;
+	if( s <= kneeIn )
+	{
+		return sdr;
+	}
+	float room = peak - kneeOut;
+	return kneeOut + room * ( 1.0 - exp( -slope * ( s - kneeIn ) / room ) );
+}
+
 float3 ConvertToLDR( float3 color )
 {
 	float srcLuminance = Luminance( color );
@@ -120,10 +166,26 @@ void main(
 	{
 		o_rgba.rgb = ApplyColorLUT( o_rgba.rgb );
 	}
+	else if( g_ToneMapping.hdrParams.x > 0 )
+	{
+		o_rgba.rgb = ACESFilmHDR( o_rgba.rgb );
+	}
 	else
 	{
 		// Tonemapping curve is applied after exposure.
 		o_rgba.rgb = ACESFilm( o_rgba.rgb );
+	}
+
+	// fork: HDR output. Past the knee, scale the SDR result by how much brighter the HDR curve is
+	// than the SDR one at this pixel's luminance, so highlights go on up to the display's peak while
+	// the rest keeps the SDR look; then from scene paper white to GUI paper white units
+	if( g_ToneMapping.hdrParams.x > 0 )
+	{
+		float s = ScaledLuminance( HdrColor.rgb );
+		float sdr = SDRCurve( s );
+		float hdr = HDRCurve( s, sdr );
+		o_rgba.rgb *= ( ( sdr > 1e-5 ) ? hdr / sdr : 1.0 ) * g_ToneMapping.hdrParams2.y;
+		o_rgba.rgb = max( o_rgba.rgb, 0.0 );
 	}
 
 	// Gamma correction since we are not rendering to an sRGB render target.

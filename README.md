@@ -264,6 +264,31 @@ Not seen by the rays: entities spawned with `noshadows`, which are kept out of t
 
 Tested on alphalabs1 on the RTX 5090. With interactions off (`r_skipInteractions 1`, ambient light only), dividing by the image without any ambient occlusion gives the occlusion alone: a scanline across the corridor floor reads 1.0 in the middle and 0.63 to 0.85 towards the walls, and the grates and the zombie's feet darken. SSAO darkens the normal-mapped bumps more and the corners less. In the lit scene the difference is subtle, because the ambient light is a small part of the corridor's light. Frame-to-frame change in a still view is the same as SSAO under Ray Reconstruction; under TAA a little speckle remains in dark areas. Cost at 3840x2160 with DLSS Quality and Ray Reconstruction, ray-traced shadows, reflections and fog on (two runs of 230 frames each): SSAO 0.14 ms, ray-traced ambient occlusion 0.26 ms with 1 ray, 0.36 ms with 2, 0.57 ms with 4. `rtStatus` reports whether it is in use.
 
+## HDR output
+
+`r_hdrOutput 1`, or "HDR Output" in System Options (DX12). It takes effect at the next start, and only when Windows has the display the game window is on in HDR mode. The swap chain is then scRGB (linear FP16, BT.709 primaries), so highlights such as lamps, fires, muzzle flashes and screens are shown above SDR white, up to the display's peak, instead of being clipped at it. With the display in SDR mode, or on Vulkan, the game stays SDR, and the menu row says why.
+
+How it works:
+- **Tone mapping.** The SDR curve (exposure, then ACES) is kept exactly up to a knee, `r_hdrKnee` (half of SDR white). Above it, each pixel is scaled by how much brighter an HDR curve is than the SDR one at its luminance. The HDR curve continues from the knee with the same slope and levels off at the peak brightness. So darks and midtones look as in SDR, and only highlights change.
+- **Everything after the tone mapper stays as it is.** The tone mapped image, the filmic post processing, SMAA and the GUI keep working in gamma 2.2 values, where 1.0 is the GUI's paper white. Their images are FP16, so values above 1.0 survive. The final copy to the swap chain turns those values into scRGB (`builtin/hdr_output.ps.hlsl`).
+- **Paper white.** The HUD, menus and PDA are shown at `r_hdrUIPaperWhite` nits. The scene's SDR white is shown at `r_hdrPaperWhite` nits.
+
+| Cvar | Default | Purpose |
+|------|---------|---------|
+| `r_hdrOutput` | `0` | HDR output; takes effect at the next start |
+| `r_hdrPeakNits` | `0` | The brightest highlights, in nits; 0 = what the display reports (1000 if it reports nothing) |
+| `r_hdrPaperWhite` | `203` | Nits of the scene's SDR white: the overall brightness |
+| `r_hdrUIPaperWhite` | `203` | Nits of white in the HUD, menus and other GUIs |
+| `r_hdrKnee` | `0.5` | Up to this fraction of SDR white the image is tone mapped as in SDR |
+
+The startup log prints a line such as "HDR output : on, scRGB (display in HDR mode, reports 1499 nits peak)".
+
+Tested on alphalabs1 on the RTX 5090 with a 1499-nit display:
+- **HDR off.** The image is unchanged from the previous build (only frozen sparks differ between runs).
+- **HDR on.** The game's own screenshot (the FP16 image clipped to 8 bits) matches SDR in the darks and midtones and is brighter only in the bright areas: lamps, the lit floor and the cyan grate light.
+- **Not checked.** Window captures cannot show HDR, so how it looks on the display has not been judged here. Screenshots taken with HDR output on are SDR, with highlights clipped.
+- **Overlays.** ReShade add-ons that turn the SDR output into HDR (such as RenoDX's upgrade add-on) should be turned off while it is on, and so should Windows Auto HDR.
+
 ## Volumetric lighting and fog
 
 `r_volumetricFog 1` fills the air with a thin haze that every light lights, so lamps glow, light falls in shafts and the flashlight shows its cone. Walls, props and characters shadow the haze through the shadow map atlas, and also through shadow rays when `r_rtShadows 1` is on, because ray tracing leaves its casters out of the atlas. It works without DLSS and ray tracing.

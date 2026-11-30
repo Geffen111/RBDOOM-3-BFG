@@ -459,6 +459,44 @@ fork: ray traced ambient occlusion in place of SSAO. It traces from the Ray Reco
 normals, which the geometry buffer pass writes for it with or without Ray Reconstruction
 =================
 */
+bool R_UseRTAO();
+
+/*
+=================
+R_HDROutput
+
+fork: the swap chain is scRGB on an HDR display (r_hdrOutput, DX12, decided at start up). The
+tone mapper then lets highlights go past SDR white up to the display's peak; everything after it
+(post processing, the GUI) works in gamma 2.2 values where 1.0 is the GUI's paper white, and the
+final copy to the swap chain turns those into scRGB
+=================
+*/
+idCVar r_hdrOutput( "r_hdrOutput", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "HDR output (DX12, on a display Windows has in HDR mode); takes effect at the next start" );
+idCVar r_hdrPeakNits( "r_hdrPeakNits", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NEW, "HDR output: the brightest highlights, in nits; 0 = what the display reports (1000 if it reports nothing)", 0.0f, 10000.0f );
+idCVar r_hdrPaperWhite( "r_hdrPaperWhite", "203", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NEW, "HDR output: the nits of the scene's SDR white, which sets the overall brightness", 40.0f, 1000.0f );
+idCVar r_hdrUIPaperWhite( "r_hdrUIPaperWhite", "203", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NEW, "HDR output: the nits of white in the HUD, menus and other GUIs", 40.0f, 1000.0f );
+idCVar r_hdrKnee( "r_hdrKnee", "0.5", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "HDR output: up to this fraction of SDR white the image is tone mapped exactly as in SDR; above it highlights go on to the peak", 0.1f, 0.95f );
+
+bool R_HDROutput()
+{
+	return deviceManager != NULL && deviceManager->IsHDROutput();
+}
+
+bool R_HDRDisplayIsHDR()
+{
+	return deviceManager != NULL && deviceManager->IsDisplayHDR();
+}
+
+float R_HDRPeakNits()
+{
+	if( r_hdrPeakNits.GetFloat() > 0.0f )
+	{
+		return r_hdrPeakNits.GetFloat();
+	}
+	const float reported = deviceManager ? deviceManager->GetDisplayMaxLuminance() : 0.0f;
+	return ( reported > 0.0f ) ? reported : 1000.0f;
+}
+
 bool R_UseRTAO()
 {
 	extern idCVar r_rtao;
@@ -1013,7 +1051,8 @@ bool R_ReadPixelsRGB8( nvrhi::IDevice* device, CommonRenderPasses* pPasses, nvrh
 			tempTexture = texture;
 			break;
 		default:
-			desc.format = nvrhi::Format::SRGBA8_UNORM;
+			// fork: with HDR output the LDR image is FP16 but already gamma encoded; its highlights clip
+			desc.format = ( texture == globalImages->ldrImage->GetTextureHandle().Get() ) ? nvrhi::Format::RGBA8_UNORM : nvrhi::Format::SRGBA8_UNORM;
 			desc.isRenderTarget = true;
 			desc.initialState = nvrhi::ResourceStates::RenderTarget;
 			desc.keepInitialState = true;

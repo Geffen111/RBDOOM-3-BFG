@@ -1369,6 +1369,7 @@ public:
 			SYSTEM_FIELD_FULLSCREEN,
 			SYSTEM_FIELD_FRAMERATE,
 			SYSTEM_FIELD_VSYNC,
+			SYSTEM_FIELD_HDR_OUTPUT,		// fork: HDR output (restart)
 			SYSTEM_FIELD_ANTIALIASING,
 			SYSTEM_FIELD_DLSS,				// fork: NVIDIA DLSS mode
 			SYSTEM_FIELD_DLSS_RR,			// fork: DLSS Ray Reconstruction
@@ -1435,6 +1436,7 @@ public:
 		int originalRTShadows;
 		int originalRTReflections;
 		int originalRTAO;
+		int originalHDROutput;
 		float originalRTShadowSoftness;
 		int originalVolumetricFog;
 		float originalVolumetricFogDensity;

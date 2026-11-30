@@ -258,7 +258,8 @@ static void R_RGBA8LinearImage( idImage* image, nvrhi::ICommandList* commandList
 
 static void R_LdrNativeImage( idImage* image, nvrhi::ICommandList* commandList )
 {
-	image->GenerateImage( NULL, renderSystem->GetWidth(), renderSystem->GetHeight(), TF_NEAREST, TR_CLAMP, TD_LOOKUP_TABLE_RGBA, nullptr, true, false, 1 );
+	// fork: with HDR output the tone mapped image goes past 1.0 in its highlights
+	image->GenerateImage( NULL, renderSystem->GetWidth(), renderSystem->GetHeight(), TF_NEAREST, TR_CLAMP, R_HDROutput() ? TD_RGBA16F : TD_LOOKUP_TABLE_RGBA, nullptr, true, false, 1 );
 }
 
 // Images with the _ResRender suffix belong to the 3D pipeline before the TAA / DLSS resolve. They
@@ -366,7 +367,8 @@ static void R_HDR_RGBA16FImage_Res64( idImage* image, nvrhi::ICommandList* comma
 }
 static void R_SMAAImage_ResNative( idImage* image, nvrhi::ICommandList* commandList )
 {
-	image->GenerateImage( NULL, renderSystem->GetWidth(), renderSystem->GetHeight(), TF_LINEAR, TR_CLAMP, TD_LOOKUP_TABLE_RGBA, nullptr, true );
+	// fork: these also hold copies of the tone mapped image (SMAA input, the filmic post's source)
+	image->GenerateImage( NULL, renderSystem->GetWidth(), renderSystem->GetHeight(), TF_LINEAR, TR_CLAMP, R_HDROutput() ? TD_RGBA16F : TD_LOOKUP_TABLE_RGBA, nullptr, true );
 }
 
 static void R_AmbientOcclusionImage_ResRender( idImage* image, nvrhi::ICommandList* commandList )

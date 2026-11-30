@@ -3,6 +3,7 @@
 * Copyright (C) 2022 Stephen Pridham (id Tech 4x integration)
 * Copyright (C) 2023 Stephen Saunders (id Tech 4x integration)
 * Copyright (C) 2023 Robert Beckebans (id Tech 4x integration)
+* Copyright (C) 2026 Geffen111
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -169,6 +170,11 @@ protected:
 	float m_DPIScaleFactorY = 1.f;
 	int m_RequestedVSync = 0;
 
+	// fork: HDR output, decided when the swap chain is created
+	bool m_HdrOutput = false;				// the swap chain is scRGB (linear FP16, 1.0 = 80 nits)
+	bool m_DisplayHDR = false;				// the window's display is in HDR mode
+	float m_DisplayMaxLuminance = 0.0f;		// what the display reports as its peak, in nits; 0 = unknown
+
 	uint32_t m_FrameIndex = 0;
 
 	DeviceManager() = default;
@@ -192,6 +198,20 @@ public:
 	[[nodiscard]] virtual nvrhi::GraphicsAPI GetGraphicsAPI() const = 0;
 
 	const DeviceCreationParameters& GetDeviceParams();
+
+	// fork: HDR output (DX12 only so far)
+	bool IsHDROutput() const
+	{
+		return m_HdrOutput;
+	}
+	bool IsDisplayHDR() const
+	{
+		return m_DisplayHDR;
+	}
+	float GetDisplayMaxLuminance() const
+	{
+		return m_DisplayMaxLuminance;
+	}
 	virtual void SetVsyncEnabled( int vsyncMode )
 	{
 		m_RequestedVSync = vsyncMode; /* will be processed later */

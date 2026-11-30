@@ -69,6 +69,10 @@ void CommonRenderPasses::Init( nvrhi::IDevice* device )
 	blitIndex = renderProgManager.FindShader( "builtin/blit", SHADER_STAGE_FRAGMENT, "", shaderMacros, true, LAYOUT_DRAW_VERT );
 	m_BlitArrayPS = renderProgManager.GetShader( blitIndex );
 
+	// fork: HDR output
+	int hdrOutputIndex = renderProgManager.FindShader( "builtin/hdr_output", SHADER_STAGE_FRAGMENT, "", idList<shaderMacro_t>(), true, LAYOUT_DRAW_VERT );
+	m_HDROutputPS = renderProgManager.GetShader( hdrOutputIndex );
+
 	auto samplerDesc = nvrhi::SamplerDesc()
 					   .setAllFilters( false )
 					   .setAllAddressModes( nvrhi::SamplerAddressMode::Clamp );
@@ -195,6 +199,7 @@ void CommonRenderPasses::Shutdown()
 	m_BlitArrayPS = nullptr;
 	m_SharpenPS = nullptr;
 	m_SharpenArrayPS = nullptr;
+	m_HDROutputPS = nullptr;
 
 	m_BlackTexture = nullptr;
 	m_GrayTexture = nullptr;
@@ -254,6 +259,9 @@ void CommonRenderPasses::BlitTexture( nvrhi::ICommandList* commandList, const Bl
 			break;
 		case BlitSampler::Sharpen:
 			shader = isTextureArray ? m_SharpenArrayPS : m_SharpenPS;
+			break;
+		case BlitSampler::HDROutput:
+			shader = m_HDROutputPS;
 			break;
 		default:
 			assert( false );
@@ -318,6 +326,7 @@ void CommonRenderPasses::BlitTexture( nvrhi::ICommandList* commandList, const Bl
 	blitConstants.sourceSize = idVec2( params.sourceBox.z, params.sourceBox.w );
 	blitConstants.targetOrigin = idVec2( params.targetBox.x, params.targetBox.y );
 	blitConstants.targetSize = idVec2( params.targetBox.z, params.targetBox.w );
+	blitConstants.sharpenFactor = params.hdrScale;
 
 	commandList->setGraphicsState( state );
 

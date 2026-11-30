@@ -1,6 +1,7 @@
 /*
 * Copyright (c) 2014-2021, NVIDIA CORPORATION. All rights reserved.
 * Copyright (C) 2022-2025 Robert Beckebans (id Tech 4x integration)
+* Copyright (C) 2026 Geffen111
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -314,6 +315,52 @@ void TonemapPass::Render(
 		toneMappingConstants.sourceSlice = 0;
 		toneMappingConstants.colorLUTTextureSize = enableColorLUT ? idVec2( colorLutSize * colorLutSize, colorLutSize ) : idVec2( 0.f, 0.f );
 		toneMappingConstants.colorLUTTextureSizeInv = enableColorLUT ? 1.f / toneMappingConstants.colorLUTTextureSize : idVec2( 0.f, 0.f );
+
+		// fork: HDR output. The shader keeps the SDR curve up to the knee (r_hdrKnee of SDR white)
+		// and from there follows a shoulder with the same slope that levels off at the peak
+		toneMappingConstants.hdrParams.Zero();
+		toneMappingConstants.hdrParams2.Zero();
+		if( R_HDROutput() )
+		{
+			extern idCVar r_hdrPaperWhite;
+			extern idCVar r_hdrUIPaperWhite;
+			extern idCVar r_hdrKnee;
+
+			const float whitePointInvSquared = toneMappingConstants.whitePointInvSquared;
+			auto sdrCurve = [whitePointInvSquared]( float s )
+			{
+				// ConvertToLDR then ACESFilm, as tonemapping.ps.hlsl does for a grey
+				const float m = ( s * ( 1.0f + s * whitePointInvSquared ) ) / ( 1.0f + s );
+				return ( m * ( 2.51f * m + 0.03f ) ) / ( m * ( 2.43f * m + 0.59f ) + 0.14f );
+			};
+
+			const float knee = r_hdrKnee.GetFloat();
+			float lo = 0.0f;
+			float hi = 1.0f;
+			while( sdrCurve( hi ) < knee && hi < 1.0e6f )
+			{
+				hi *= 2.0f;
+			}
+			for( int i = 0; i < 40; i++ )
+			{
+				const float mid = 0.5f * ( lo + hi );
+				if( sdrCurve( mid ) < knee )
+				{
+					lo = mid;
+				}
+				else
+				{
+					hi = mid;
+				}
+			}
+			const float kneeIn = 0.5f * ( lo + hi );
+			const float h = Max( kneeIn * 1.0e-3f, 1.0e-5f );
+			const float slope = ( sdrCurve( kneeIn + h ) - sdrCurve( Max( kneeIn - h, 0.0f ) ) ) / ( kneeIn + h - Max( kneeIn - h, 0.0f ) );
+			const float peak = Max( R_HDRPeakNits() / r_hdrPaperWhite.GetFloat(), knee + 0.1f );
+
+			toneMappingConstants.hdrParams = idVec4( 1.0f, kneeIn, sdrCurve( kneeIn ), peak );
+			toneMappingConstants.hdrParams2 = idVec4( slope, r_hdrPaperWhite.GetFloat() / r_hdrUIPaperWhite.GetFloat(), 0.0f, 0.0f );
+		}
 
 		if( !pcEnabledTonemap )
 		{

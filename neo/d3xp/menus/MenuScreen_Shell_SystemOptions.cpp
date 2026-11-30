@@ -60,6 +60,9 @@ int R_DLSSRRMenuState();
 int R_RTShadowsMenuState();
 extern idCVar r_rtReflections;
 extern idCVar r_rtao;
+extern idCVar r_hdrOutput;
+bool R_HDROutput();
+bool R_HDRDisplayIsHDR();
 
 // the menu's volumetric fog setting: 0 off, then light, medium and heavy by density
 static int R_VolumetricFogMenuLevel()
@@ -157,6 +160,14 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler* data )
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_VSYNC );
 	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
 	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_VSYNC );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "HDR Output" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_OUTPUT );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_HDR_OUTPUT );
 	options->AddChild( control );
 
 	control = new( TAG_SWF ) idMenuWidget_ControlButton();
@@ -595,6 +606,7 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData
 	originalRTShadows = r_rtShadows.GetInteger();
 	originalRTReflections = r_rtReflections.GetInteger();
 	originalRTAO = r_rtao.GetInteger();
+	originalHDROutput = r_hdrOutput.GetInteger();
 	originalRTShadowSoftness = r_rtShadowsLightRadius.GetFloat();
 	originalVolumetricFog = r_volumetricFog.GetInteger();
 	originalVolumetricFogDensity = r_volumetricFogDensity.GetFloat();
@@ -630,6 +642,12 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsRestar
 	*/
 
 	if( idStr::Icmp( r_graphicsAPI.GetString(), originalRenderAPI ) != 0 )
+	{
+		return true;
+	}
+
+	// fork: the swap chain format is chosen at start up
+	if( originalHDROutput != r_hdrOutput.GetInteger() )
 	{
 		return true;
 	}
@@ -740,6 +758,18 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 			static const int numValues = 3;
 			static const int values[numValues] = { 0, 1, 2 };
 			r_swapInterval.SetInteger( AdjustOption( r_swapInterval.GetInteger(), values, numValues, adjustAmount ) );
+			break;
+		}
+		case SYSTEM_FIELD_HDR_OUTPUT:
+		{
+			// DX12 only so far
+			if( !idStr::Icmp( r_graphicsAPI.GetString(), "vulkan" ) )
+			{
+				break;
+			}
+			static const int numValues = 2;
+			static const int values[numValues] = { 0, 1 };
+			r_hdrOutput.SetInteger( AdjustOption( r_hdrOutput.GetInteger(), values, numValues, adjustAmount ) );
 			break;
 		}
 		case SYSTEM_FIELD_ANTIALIASING:
@@ -1054,6 +1084,21 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 				return "#str_swf_disabled";
 			}
 
+		case SYSTEM_FIELD_HDR_OUTPUT:
+			if( !idStr::Icmp( r_graphicsAPI.GetString(), "vulkan" ) )
+			{
+				return "DirectX 12 only";
+			}
+			if( r_hdrOutput.GetBool() )
+			{
+				if( R_HDROutput() )
+				{
+					return "#str_swf_enabled";
+				}
+				return R_HDRDisplayIsHDR() ? "On after restart" : "Turn on Windows HDR";
+			}
+			return R_HDROutput() ? "Off after restart" : "#str_swf_disabled";
+
 		case SYSTEM_FIELD_ANTIALIASING:
 		{
 			if( r_antiAliasing.GetInteger() == 0 )
@@ -1297,6 +1342,12 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 		return true;
 	}
 
+	// fork: the swap chain format is chosen at start up
+	if( originalHDROutput != r_hdrOutput.GetInteger() )
+	{
+		return true;
+	}
+
 	if( originalFramerate != com_engineHz.GetInteger() )
 	{
 		return true;
@@ -1343,7 +1394,7 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 	}
 
 	if( originalUseDLSS != r_useDLSS.GetInteger() || originalDLSSMode != r_dlssMode.GetInteger() || originalDLSSRR != r_dlssRR.GetInteger() ||
-			originalRTShadows != r_rtShadows.GetInteger() || originalRTReflections != r_rtReflections.GetInteger() || originalRTAO != r_rtao.GetInteger() || originalRTShadowSoftness != r_rtShadowsLightRadius.GetFloat() ||
+			originalRTShadows != r_rtShadows.GetInteger() || originalRTReflections != r_rtReflections.GetInteger() || originalRTAO != r_rtao.GetInteger() || originalHDROutput != r_hdrOutput.GetInteger() || originalRTShadowSoftness != r_rtShadowsLightRadius.GetFloat() ||
 			originalVolumetricFog != r_volumetricFog.GetInteger() || originalVolumetricFogDensity != r_volumetricFogDensity.GetFloat() ||
 			originalAmbientDust != r_ambientDust.GetInteger() || originalSoftParticles != r_softParticles.GetInteger() ||
 			originalParticleTint != r_particleEnvTint.GetFloat() ||

@@ -1,5 +1,6 @@
 /*
 * Copyright (c) 2014-2021, NVIDIA CORPORATION. All rights reserved.
+* Copyright (C) 2026 Geffen111
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -45,6 +46,10 @@ struct ToneMappingConstants
 
 	float2 colorLUTTextureSize;
 	float2 colorLUTTextureSizeInv;
+
+	// fork: HDR output, see TonemapPass_cb.h
+	float4 hdrParams;
+	float4 hdrParams2;
 };
 
 #endif // DEPTH_CB_H

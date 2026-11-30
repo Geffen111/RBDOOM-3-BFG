@@ -3,6 +3,7 @@
 * Copyright (C) 2022 Stephen Pridham (id Tech 4x integration)
 * Copyright (C) 2023 Stephen Saunders (id Tech 4x integration)
 * Copyright (C) 2023 Robert Beckebans (id Tech 4x integration)
+* Copyright (C) 2026 Geffen111
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -31,7 +32,7 @@
 #include <sys/DeviceManager.h>
 
 #include <Windows.h>
-#include <dxgi1_5.h>
+#include <dxgi1_6.h>
 #include <dxgidebug.h>
 
 #include <nvrhi/d3d12.h>
@@ -49,6 +50,7 @@ using nvrhi::RefCountPtr;
 
 idCVar r_graphicsAdapter( "r_graphicsAdapter", "", CVAR_RENDERER | CVAR_INIT | CVAR_ARCHIVE | CVAR_NEW, "Substring in the name the DXGI graphics adapter to select a certain GPU" );
 idCVar r_dxMaxFrameLatency( "r_dxMaxFrameLatency", "2", CVAR_RENDERER | CVAR_INIT | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NEW, "Maximum frame latency for DXGI swap chains (DX12 only)", 0, NUM_FRAME_DATA );
+extern idCVar r_hdrOutput;
 idCVar r_dxUsePushConstants( "r_dxUsePushConstants", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_INIT | CVAR_NEW, "Use D3D12 root constants / push constants for DX12 renderer" );
 
 class DeviceManager_DX12 : public DeviceManager
@@ -452,6 +454,49 @@ bool DeviceManager_DX12::CreateDeviceAndSwapChain()
 
 	hr = pSwapChain1->QueryInterface( IID_PPV_ARGS( &m_SwapChain ) );
 	HR_RETURN( hr );
+
+	// fork: HDR output. Windows composes an scRGB swap chain (linear FP16, BT.709 primaries, 1.0 = 80
+	// nits) onto an HDR display; switch to it only when the display the window is on is in HDR mode
+	m_HdrOutput = false;
+	m_DisplayHDR = false;
+	m_DisplayMaxLuminance = 0.0f;
+	{
+		RefCountPtr<IDXGIOutput> output;
+		RefCountPtr<IDXGIOutput6> output6;
+		if( SUCCEEDED( m_SwapChain->GetContainingOutput( &output ) ) && SUCCEEDED( output->QueryInterface( IID_PPV_ARGS( &output6 ) ) ) )
+		{
+			DXGI_OUTPUT_DESC1 outputDesc;
+			if( SUCCEEDED( output6->GetDesc1( &outputDesc ) ) )
+			{
+				m_DisplayHDR = ( outputDesc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 );
+				m_DisplayMaxLuminance = outputDesc.MaxLuminance;
+			}
+		}
+	}
+
+	if( r_hdrOutput.GetBool() && m_DisplayHDR )
+	{
+		UINT support = 0;
+		const DXGI_COLOR_SPACE_TYPE scRGB = DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
+		if( SUCCEEDED( m_SwapChain->ResizeBuffers( m_SwapChainDesc.BufferCount, m_SwapChainDesc.Width, m_SwapChainDesc.Height, DXGI_FORMAT_R16G16B16A16_FLOAT, m_SwapChainDesc.Flags ) ) &&
+				SUCCEEDED( m_SwapChain->CheckColorSpaceSupport( scRGB, &support ) ) && ( support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT ) &&
+				SUCCEEDED( m_SwapChain->SetColorSpace1( scRGB ) ) )
+		{
+			m_SwapChainDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+			m_DeviceParams.swapChainFormat = nvrhi::Format::RGBA16_FLOAT;
+			m_HdrOutput = true;
+		}
+		else
+		{
+			// back to the SDR swap chain
+			hr = m_SwapChain->ResizeBuffers( m_SwapChainDesc.BufferCount, m_SwapChainDesc.Width, m_SwapChainDesc.Height, m_SwapChainDesc.Format, m_SwapChainDesc.Flags );
+			HR_RETURN( hr );
+			m_SwapChain->SetColorSpace1( DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 );
+		}
+	}
+
+	common->Printf( "HDR output        : %s (display %s, reports %.0f nits peak)\n", m_HdrOutput ? "on, scRGB" : ( r_hdrOutput.GetBool() ? "off, the display is not in HDR mode" : "off" ),
+					m_DisplayHDR ? "in HDR mode" : "SDR", m_DisplayMaxLuminance );
 
 	if( r_dxMaxFrameLatency.GetInteger() > 0 )
 	{

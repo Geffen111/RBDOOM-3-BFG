@@ -42,7 +42,8 @@ enum class BlitSampler
 {
 	Point,
 	Linear,
-	Sharpen
+	Sharpen,
+	HDROutput	// fork: gamma 2.2 LDR image to an scRGB swap chain, times hdrScale
 };
 
 struct BlitParameters
@@ -59,6 +60,8 @@ struct BlitParameters
 	BlitSampler sampler = BlitSampler::Linear;
 	nvrhi::BlendState::RenderTarget blendState;
 	nvrhi::Color blendConstantColor = nvrhi::Color( 0.f );
+
+	float hdrScale = 1.0f;	// fork: BlitSampler::HDROutput, the GUI paper white / 80 nits
 };
 
 struct BlitConstants
@@ -113,6 +116,7 @@ public:
 	nvrhi::ShaderHandle m_BlitArrayPS;
 	nvrhi::ShaderHandle m_SharpenPS;
 	nvrhi::ShaderHandle m_SharpenArrayPS;
+	nvrhi::ShaderHandle m_HDROutputPS;		// fork
 
 	nvrhi::TextureHandle m_BlackTexture;
 	nvrhi::TextureHandle m_GrayTexture;
