@@ -149,7 +149,8 @@ public:
 		return volumeFar;
 	}
 
-	void					AddLight( nvrhi::ICommandList* commandList, const VolumetricFogLight& light, nvrhi::ITexture* shadowAtlas, nvrhi::rt::IAccelStruct* rayTracedScene );
+	// rtScene (with rayTracedScene, its TLAS): the hit tables, to alpha test the shadow rays
+	void					AddLight( nvrhi::ICommandList* commandList, const VolumetricFogLight& light, nvrhi::ITexture* shadowAtlas, nvrhi::rt::IAccelStruct* rayTracedScene, const class RayTracingScene* rtScene );
 
 	// temporal blend, integration, and fogging of colour (the HDR target, a UAV) at depth
 	void					Finish( nvrhi::ICommandList* commandList, nvrhi::ITexture* depth, nvrhi::ITexture* color );
@@ -188,7 +189,7 @@ private:
 		nvrhi::ComputePipelineHandle	pipeline;
 	};
 
-	bool					CreateShader( ComputeShader& cs, const char* name, const nvrhi::BindingLayoutDesc& layoutDesc );
+	bool					CreateShader( ComputeShader& cs, const char* name, const nvrhi::BindingLayoutDesc& layoutDesc, nvrhi::IBindingLayout* bindlessLayout = nullptr );
 	void					CreateVolumes( int width, int height, int depth );
 	float					DistanceToSlice( float distance ) const;
 

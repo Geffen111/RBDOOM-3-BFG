@@ -1338,6 +1338,7 @@ extern idCVar r_rtShadows;
 extern idCVar r_rtShadowsLightRadius;
 extern idCVar r_rtShadowsSkipRays;
 extern idCVar r_rtShadowsSkinned;
+extern idCVar r_rtShadowsAlphaTested;
 extern idCVar r_rtShadowsNoSelfShadow;
 extern idCVar r_rtShadowsSkinnedCache;
 extern idCVar r_dlssMode;

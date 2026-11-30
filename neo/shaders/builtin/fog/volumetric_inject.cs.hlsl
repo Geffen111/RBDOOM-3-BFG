@@ -33,6 +33,13 @@ Texture2D				t_LightProjection	: register( t1 );
 Texture2D				t_ShadowAtlas		: register( t2 );
 #if USE_RAYTRACED_SHADOWS
 RaytracingAccelerationStructure t_RayTracedScene : register( t3 );
+
+// fork: the scene's hit tables, to alpha test grates and fences
+#define RT_GEOMETRY_TABLE_REGISTER		t4
+#define RT_MATERIAL_TABLE_REGISTER		t5
+#define RT_MATERIAL_SAMPLER_REGISTER	s2
+#define RT_TABLES_ALPHA_TEST_ONLY		1
+#include "../rt/rt_tables.inc.hlsl"
 #endif
 
 SamplerState			s_Light		: register( s0 );
@@ -120,12 +127,17 @@ float RayTracedVisibility( float3 worldPosition )
 	ray.TMin = 0.0;
 	ray.TMax = distance - 1.0;	// off the light's own fixture
 
-	// noselfshadow casters are non-opaque in the scene; in the air they shadow like any other
+	// noselfshadow casters are non-opaque in the scene; in the air they shadow like any other.
+	// Alpha tested ones shadow where their texture is solid, so light shafts come through grates.
 	RayQuery < RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES > query;
 	query.TraceRayInline( t_RayTracedScene, RAY_FLAG_NONE, 0x01, ray );	// RT_MASK_SHADOW: not the reflection-only instances
 	while( query.Proceed() )
 	{
-		query.CommitNonOpaqueTriangleHit();
+		RTGeometry candidate = t_Geometries[ query.CandidateInstanceContributionToHitGroupIndex() + query.CandidateGeometryIndex() ];
+		if( RTAlphaTest( candidate, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics() ) )
+		{
+			query.CommitNonOpaqueTriangleHit();
+		}
 	}
 
 	return ( query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ) ? 0.0 : 1.0;

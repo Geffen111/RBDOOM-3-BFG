@@ -30,7 +30,10 @@ along with Doom 3 BFG Edition Source Code.  If not, see <http://www.gnu.org/lice
 // and relative to the geometry's vertexOffset, both in bindless ByteAddressBuffers.
 //
 // The including file defines the registers of the tables and of the material sampler first:
-// RT_GEOMETRY_TABLE_REGISTER, RT_MATERIAL_TABLE_REGISTER (t#) and RT_MATERIAL_SAMPLER_REGISTER (s#).
+// RT_GEOMETRY_TABLE_REGISTER, RT_MATERIAL_TABLE_REGISTER (t#) and RT_MATERIAL_SAMPLER_REGISTER (s#),
+// or instead of the last RT_MATERIAL_SAMPLER, the name of a wrapping sampler it already declares.
+// RT_TABLES_ALPHA_TEST_ONLY leaves out what needs global_inc.hlsl (RTDecodeColor), for shaders
+// that only alpha test.
 
 #define RT_GEOMETRY_ALPHA_TESTED	1
 
@@ -77,7 +80,10 @@ ByteAddressBuffer	t_BindlessBuffers[]		: register( t0, space2 );
 
 StructuredBuffer<RTGeometry>	t_Geometries		: register( RT_GEOMETRY_TABLE_REGISTER );
 StructuredBuffer<RTMaterial>	t_Materials			: register( RT_MATERIAL_TABLE_REGISTER );
+#if !defined( RT_MATERIAL_SAMPLER )
 SamplerState					s_MaterialSampler	: register( RT_MATERIAL_SAMPLER_REGISTER );
+#define RT_MATERIAL_SAMPLER		s_MaterialSampler
+#endif
 
 struct RTVertex
 {
@@ -173,14 +179,16 @@ float RTTextureLod( uint texture, float texelArea, float coneWidth, float cosine
 
 float4 RTSampleTexture( uint texture, float2 texcoord, float lod )
 {
-	return t_BindlessTextures[ NonUniformResourceIndex( texture ) ].SampleLevel( s_MaterialSampler, texcoord, lod );
+	return t_BindlessTextures[ NonUniformResourceIndex( texture ) ].SampleLevel( RT_MATERIAL_SAMPLER, texcoord, lod );
 }
 
+#if !defined( RT_TABLES_ALPHA_TEST_ONLY )
 float3 RTDecodeColor( float4 texel, bool ycocg )
 {
 	float3 rgb = ycocg ? float3( ConvertYCoCgToRGB( half4( texel ) ) ) : texel.rgb;
 	return sRGBToLinearRGB( rgb );
 }
+#endif
 
 // false where an alpha tested surface has a hole
 bool RTAlphaTest( RTGeometry geometry, uint primitive, float2 barycentrics )

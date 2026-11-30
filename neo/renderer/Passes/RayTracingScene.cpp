@@ -32,6 +32,36 @@ along with Doom 3 BFG Edition Source Code.  If not, see <http://www.gnu.org/lice
 
 void RB_GetShaderTextureMatrix( const float* shaderRegisters, const textureStage_t* texture, float matrix[16] );
 
+// fork: set by RayTracingScene::Update, true while alpha tested static casters are ray traced
+static bool rtAlphaTestedShadows = false;
+
+// an alpha tested material whose alpha test the hit tables can repeat: every enabled alpha tested
+// stage a plain explicitly mapped image, with registers that do not change (see GetMaterialIndex)
+static bool R_RTAlphaTestTraceable( const idMaterial* material )
+{
+	const float* regs = material->ConstantRegisters();
+	if( regs == NULL )
+	{
+		return false;
+	}
+
+	bool found = false;
+	for( int i = 0; i < material->GetNumStages(); i++ )
+	{
+		const shaderStage_t* stage = material->GetStage( i );
+		if( !stage->hasAlphaTest || !regs[ stage->conditionRegister ] )
+		{
+			continue;
+		}
+		if( stage->texture.image == NULL || stage->texture.cinematic != NULL || stage->newStage != NULL || stage->texture.texgen != TG_EXPLICIT )
+		{
+			return false;
+		}
+		found = true;
+	}
+	return found;
+}
+
 bool R_MaterialInRayTracingScene( const idMaterial* material, bool skinned )
 {
 	if( material == NULL || !material->SurfaceCastsShadow() )
@@ -47,9 +77,18 @@ bool R_MaterialInRayTracingScene( const idMaterial* material, bool skinned )
 		return material->Coverage() == MC_OPAQUE || material->Coverage() == MC_PERFORATED;
 	}
 
-	// static models: opaque only. Perforated surfaces such as grates need a real alpha test,
-	// and the static BLAS does not mark noselfshadow surfaces yet.
-	return material->Coverage() == MC_OPAQUE && !material->TestMaterialFlag( MF_NOSELFSHADOW );
+	// static models: opaque, and perforated surfaces such as grates when the shadow rays can alpha
+	// test them through the hit tables (non-opaque BLAS geometry). The static BLAS does not mark
+	// noselfshadow surfaces yet.
+	if( material->TestMaterialFlag( MF_NOSELFSHADOW ) )
+	{
+		return false;
+	}
+	if( material->Coverage() == MC_PERFORATED )
+	{
+		return rtAlphaTestedShadows && R_RTAlphaTestTraceable( material );
+	}
+	return material->Coverage() == MC_OPAQUE;
 }
 
 bool R_SurfaceInRayTracingScene( const drawSurf_t* surf )
@@ -511,8 +550,9 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 
 		// hit shading: the surfaces' vertices and indices as the vertex cache holds them (the BLAS
 		// was built from skinned positions, but texture coordinates and normals are the mesh's own)
+		// (also without reflections: the shadow rays look up every non-opaque candidate's entry)
 		uint32_t firstGeometry = 0;
-		if( reflections )
+		if( descriptorTable )
 		{
 			firstGeometry = uint32_t( geometries.size() );
 			for( int i = g.first; i < g.last; i++ )
@@ -672,7 +712,7 @@ void RayTracingScene::BuildBLAS( nvrhi::ICommandList* commandList, const idRende
 	commandList->writeBuffer( entry.vertexBuffer, vertexData.Ptr(), vertexBytes );
 	commandList->writeBuffer( entry.indexBuffer, indexData.Ptr(), indexBytes );
 
-	const bool tables = reflections && InitBindless();
+	const bool tables = InitBindless();
 	const uint32_t vertexSlot = tables ? GetBufferSlot( entry.vertexBuffer ) : 0;
 	const uint32_t indexSlot = tables ? GetBufferSlot( entry.indexBuffer ) : 0;
 
@@ -813,7 +853,7 @@ void RayTracingScene::AddModelInstances( const ModelBLAS* entry, const float* m,
 	if( entry->blas )
 	{
 		instance.instanceMask = shadowMask;
-		instance.instanceContributionToHitGroupIndex = reflections ? entry->firstTableGeometry : 0;
+		instance.instanceContributionToHitGroupIndex = entry->firstTableGeometry;
 		instance.bottomLevelAS = entry->blas;
 		instances.push_back( instance );
 	}
@@ -854,16 +894,22 @@ bool RayTracingScene::InitBindless()
 		return false;
 	}
 
-	nvrhi::BindlessLayoutDesc desc;
-	desc.visibility = nvrhi::ShaderType::All;
-	desc.firstSlot = 0;
-	desc.maxCapacity = 1 << 16;
-	desc.registerSpaces =
+	// the ray traced interaction programs are created with renderProgManager's bindless layout, so
+	// the table is made for that one; the same description otherwise
+	bindlessLayout = renderProgManager.rtBindlessLayout;
+	if( !bindlessLayout )
 	{
-		nvrhi::BindingLayoutItem::Texture_SRV( 1 ),		// Texture2D t_Bindless[] : register( t0, space1 )
-		nvrhi::BindingLayoutItem::RawBuffer_SRV( 2 )	// ByteAddressBuffer b_Bindless[] : register( t0, space2 )
-	};
-	bindlessLayout = device->createBindlessLayout( desc );
+		nvrhi::BindlessLayoutDesc desc;
+		desc.visibility = nvrhi::ShaderType::All;
+		desc.firstSlot = 0;
+		desc.maxCapacity = 1 << 16;
+		desc.registerSpaces =
+		{
+			nvrhi::BindingLayoutItem::Texture_SRV( 1 ),		// Texture2D t_Bindless[] : register( t0, space1 )
+			nvrhi::BindingLayoutItem::RawBuffer_SRV( 2 )	// ByteAddressBuffer b_Bindless[] : register( t0, space2 )
+		};
+		bindlessLayout = device->createBindlessLayout( desc );
+	}
 	if( bindlessLayout )
 	{
 		descriptorTable = device->createDescriptorTable( bindlessLayout );
@@ -1139,8 +1185,18 @@ bool RayTracingScene::Update( nvrhi::ICommandList* commandList, const viewDef_t*
 		return false;
 	}
 
-	reflections = reflections && InitBindless();
+	// the hit tables also serve the shadow rays, to alpha test grates and fences
+	const bool tables = InitBindless();
+	reflections = reflections && tables;
 	reflectionScene = reflections;
+
+	// alpha tested casters switched on or off: every static BLAS is built again with or without them
+	const bool alphaTested = tables && r_rtShadowsAlphaTested.GetBool();
+	if( alphaTested != rtAlphaTestedShadows )
+	{
+		Clear();
+		rtAlphaTestedShadows = alphaTested;
+	}
 
 	instances.clear();
 
@@ -1222,9 +1278,13 @@ bool RayTracingScene::Update( nvrhi::ICommandList* commandList, const viewDef_t*
 	commandList->buildTopLevelAccelStruct( tlas, instances.data(), instances.size() );
 	numInstances = int( instances.size() );
 
-	if( reflections )
+	if( tables )
 	{
 		UploadHitTables( commandList );
+		if( !hitTablesValid )
+		{
+			return false;	// the shadow shaders read the tables; without them the shadow maps take every caster
+		}
 	}
 	return true;
 }

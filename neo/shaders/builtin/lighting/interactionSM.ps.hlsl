@@ -57,8 +57,14 @@ SamplerComparisonState  s_Shadow   : register( s2 VK_DESCRIPTOR_SET( 3 ) ); // f
 SamplerState 			s_Jitter   : register( s3 VK_DESCRIPTOR_SET( 3 ) ); // for sampling the jitter
 
 #if defined( USE_RAYTRACED_SHADOWS )
-// static and rigid opaque shadow casters; the shadow atlas only holds the casters left out of it
+// static and rigid shadow casters; the shadow atlas only holds the casters left out of it
 RaytracingAccelerationStructure t_RayTracedScene : register( t7 VK_DESCRIPTOR_SET( 2 ) );
+
+// fork: the scene's hit tables, to alpha test grates and fences (DX12 only, as the scene is)
+#define RT_GEOMETRY_TABLE_REGISTER		t8
+#define RT_MATERIAL_TABLE_REGISTER		t9
+#define RT_MATERIAL_SAMPLER				s_Material
+#include "../rt/rt_tables.inc.hlsl"
 #endif
 
 struct PS_IN
@@ -151,8 +157,17 @@ float RayTracedShadow( float3 worldPosition, float3 lightPosition, float lightRa
 	query.TraceRayInline( t_RayTracedScene, RAY_FLAG_NONE, 0x01, ray );	// RT_MASK_SHADOW: not the reflection-only instances
 	while( query.Proceed() )
 	{
-		// only noselfshadow casters are non-opaque: they shadow everything except their own entity
-		if( query.CandidateInstanceID() != receiverEntity )
+		// non-opaque candidates: alpha tested geometry, which shadows where its texture is solid, and
+		// noselfshadow casters, which shadow everything except their own entity
+		RTGeometry candidate = t_Geometries[ query.CandidateInstanceContributionToHitGroupIndex() + query.CandidateGeometryIndex() ];
+		if( candidate.flags & RT_GEOMETRY_ALPHA_TESTED )
+		{
+			if( RTAlphaTest( candidate, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics() ) )
+			{
+				query.CommitNonOpaqueTriangleHit();
+			}
+		}
+		else if( query.CandidateInstanceID() != receiverEntity )
 		{
 			query.CommitNonOpaqueTriangleHit();
 		}

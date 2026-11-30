@@ -28,6 +28,7 @@ along with Doom 3 BFG Edition Source Code.  If not, see <http://www.gnu.org/lice
 #include "renderer/RenderCommon.h"
 #include "VolumetricFogPass.h"
 #include "CommonPasses.h"
+#include "RayTracingScene.h"
 
 idCVar r_volumetricFog( "r_volumetricFog", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "lit volumetric fog: shadowed light shafts and haze from every light" );
 idCVar r_volumetricFogDensity( "r_volumetricFogDensity", "0.05", CVAR_RENDERER | CVAR_FLOAT | CVAR_ARCHIVE, "fog extinction per 1000 game units (about 25 m)", 0.0f, 100.0f );
@@ -81,7 +82,7 @@ VolumetricFogPass::VolumetricFogPass()
 	memset( &constants, 0, sizeof( constants ) );
 }
 
-bool VolumetricFogPass::CreateShader( ComputeShader& cs, const char* name, const nvrhi::BindingLayoutDesc& layoutDesc )
+bool VolumetricFogPass::CreateShader( ComputeShader& cs, const char* name, const nvrhi::BindingLayoutDesc& layoutDesc, nvrhi::IBindingLayout* bindlessLayout )
 {
 	idList<shaderMacro_t> macros;
 	int shaderIdx = renderProgManager.FindShader( name, SHADER_STAGE_COMPUTE, "", macros, true, LAYOUT_DRAW_VERT );
@@ -96,6 +97,10 @@ bool VolumetricFogPass::CreateShader( ComputeShader& cs, const char* name, const
 
 	nvrhi::ComputePipelineDesc pipelineDesc;
 	pipelineDesc.bindingLayouts = { cs.bindingLayout };
+	if( bindlessLayout )
+	{
+		pipelineDesc.bindingLayouts.push_back( bindlessLayout );
+	}
 	pipelineDesc.CS = cs.shader;
 	cs.pipeline = device->createComputePipeline( pipelineDesc );
 
@@ -327,7 +332,7 @@ bool VolumetricFogPass::BeginView( nvrhi::ICommandList* commandList, const viewD
 	return true;
 }
 
-void VolumetricFogPass::AddLight( nvrhi::ICommandList* commandList, const VolumetricFogLight& light, nvrhi::ITexture* shadowAtlas, nvrhi::rt::IAccelStruct* rayTracedScene )
+void VolumetricFogPass::AddLight( nvrhi::ICommandList* commandList, const VolumetricFogLight& light, nvrhi::ITexture* shadowAtlas, nvrhi::rt::IAccelStruct* rayTracedScene, const RayTracingScene* rtScene )
 {
 	if( !initialized || light.maxDistance < 0.0f || light.minDistance > volumeFar || light.scissorRect.IsEmpty() )
 	{
@@ -368,7 +373,7 @@ void VolumetricFogPass::AddLight( nvrhi::ICommandList* commandList, const Volume
 	constants.lightOrigin = idVec4( light.origin.x, light.origin.y, light.origin.z, light.shadowBiasScale );
 
 	// the ray traced variant needs shader model 6.5: load it the first time it is asked for
-	bool rayTraced = light.rayTraced && rayTracedScene != nullptr && !injectRTFailed;
+	bool rayTraced = light.rayTraced && rayTracedScene != nullptr && rtScene != nullptr && rtScene->HasHitTables() && !injectRTFailed;
 	if( rayTraced && !injectRT.pipeline )
 	{
 		nvrhi::BindingLayoutDesc layout;
@@ -380,12 +385,15 @@ void VolumetricFogPass::AddLight( nvrhi::ICommandList* commandList, const Volume
 			nvrhi::BindingLayoutItem::Texture_SRV( 1 ),
 			nvrhi::BindingLayoutItem::Texture_SRV( 2 ),
 			nvrhi::BindingLayoutItem::RayTracingAccelStruct( 3 ),
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV( 4 ),	// RT geometry table
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV( 5 ),	// RT material table
 			nvrhi::BindingLayoutItem::Sampler( 0 ),
 			nvrhi::BindingLayoutItem::Sampler( 1 ),
+			nvrhi::BindingLayoutItem::Sampler( 2 ),					// alpha test textures, wrapping
 			nvrhi::BindingLayoutItem::Texture_UAV( 0 )
 		};
 
-		if( !CreateShader( injectRT, "builtin/fog/volumetric_injectRT", layout ) )
+		if( !CreateShader( injectRT, "builtin/fog/volumetric_injectRT", layout, rtScene->GetBindlessLayout() ) )
 		{
 			injectRTFailed = true;
 			rayTraced = false;
@@ -412,9 +420,15 @@ void VolumetricFogPass::AddLight( nvrhi::ICommandList* commandList, const Volume
 	if( rayTraced )
 	{
 		bindings.bindings.push_back( nvrhi::BindingSetItem::RayTracingAccelStruct( 3, rayTracedScene ) );
+		bindings.bindings.push_back( nvrhi::BindingSetItem::StructuredBuffer_SRV( 4, rtScene->GetGeometryTable() ) );
+		bindings.bindings.push_back( nvrhi::BindingSetItem::StructuredBuffer_SRV( 5, rtScene->GetMaterialTable() ) );
 	}
 	bindings.bindings.push_back( nvrhi::BindingSetItem::Sampler( 0, commonPasses->m_LinearBorderSampler ) );
 	bindings.bindings.push_back( nvrhi::BindingSetItem::Sampler( 1, commonPasses->m_LinearClampCompareSampler ) );
+	if( rayTraced )
+	{
+		bindings.bindings.push_back( nvrhi::BindingSetItem::Sampler( 2, commonPasses->m_LinearWrapSampler ) );
+	}
 	bindings.bindings.push_back( nvrhi::BindingSetItem::Texture_UAV( 0, scatteringVolume ) );
 
 	const ComputeShader& cs = rayTraced ? injectRT : inject;
@@ -422,6 +436,10 @@ void VolumetricFogPass::AddLight( nvrhi::ICommandList* commandList, const Volume
 	nvrhi::ComputeState state;
 	state.pipeline = cs.pipeline;
 	state.bindings = { bindingCache->GetOrCreateBindingSet( bindings, cs.bindingLayout ) };
+	if( rayTraced )
+	{
+		state.bindings.push_back( rtScene->GetDescriptorTable() );
+	}
 
 	commandList->writeBuffer( constantBuffer, &constants, sizeof( constants ) );
 	commandList->setComputeState( state );

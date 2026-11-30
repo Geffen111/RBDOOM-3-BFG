@@ -5377,7 +5377,7 @@ void idRenderBackend::DrawVolumetricFog( const viewDef_t* _viewDef )
 				RB_BakeTextureMatrixIntoTexgen( light.projection, lightTextureMatrix );
 			}
 
-			volumetricFogPass->AddLight( commandList, light, shadowAtlas, light.rayTraced ? rayTracedScene : nullptr );
+			volumetricFogPass->AddLight( commandList, light, shadowAtlas, light.rayTraced ? rayTracedScene : nullptr, rtScene );
 		}
 	}
 

@@ -619,11 +619,29 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 
 	// ray traced shadows: the shadow atlas layout plus the scene TLAS. Without inline ray query
 	// support the plain atlas layout stands in; the RT programs are then never bound.
+	// fork: on DX12 also the hit tables (geometry t8, material t9) and their bindless layout, for
+	// shadow rays that alpha test grates and fences
 	nvrhi::BindingLayoutHandle interactionSmRtBindingLayout = interactionSmBindingLayout;
 	if( device->queryFeatureSupport( nvrhi::Feature::RayQuery ) )
 	{
 		auto interactionSmRtBindingLayoutDesc = interactionSmBindingLayoutDesc;
 		interactionSmRtBindingLayoutDesc.addItem( nvrhi::BindingLayoutItem::RayTracingAccelStruct( 7 ) ); // ray traced shadow scene
+		if( device->getGraphicsAPI() == nvrhi::GraphicsAPI::D3D12 )
+		{
+			interactionSmRtBindingLayoutDesc.addItem( nvrhi::BindingLayoutItem::StructuredBuffer_SRV( 8 ) ); // RT geometry table
+			interactionSmRtBindingLayoutDesc.addItem( nvrhi::BindingLayoutItem::StructuredBuffer_SRV( 9 ) ); // RT material table
+
+			nvrhi::BindlessLayoutDesc bindlessDesc;
+			bindlessDesc.visibility = nvrhi::ShaderType::All;
+			bindlessDesc.firstSlot = 0;
+			bindlessDesc.maxCapacity = 1 << 16;
+			bindlessDesc.registerSpaces =
+			{
+				nvrhi::BindingLayoutItem::Texture_SRV( 1 ),		// Texture2D t_BindlessTextures[] : register( t0, space1 )
+				nvrhi::BindingLayoutItem::RawBuffer_SRV( 2 )	// ByteAddressBuffer t_BindlessBuffers[] : register( t0, space2 )
+			};
+			rtBindlessLayout = device->createBindlessLayout( bindlessDesc );
+		}
 		interactionSmRtBindingLayout = device->createBindingLayout( interactionSmRtBindingLayoutDesc );
 	}
 
@@ -635,6 +653,11 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 	{
 		uniformsLayout( BINDING_LAYOUT_DRAW_INTERACTION_SM_RT_SKINNED, true ), defaultMaterialLayout, interactionSmRtBindingLayout, samplerFourBindingLayout
 	};
+	if( rtBindlessLayout )
+	{
+		bindingLayouts[BINDING_LAYOUT_DRAW_INTERACTION_SM_RT].Append( rtBindlessLayout );
+		bindingLayouts[BINDING_LAYOUT_DRAW_INTERACTION_SM_RT_SKINNED].Append( rtBindlessLayout );
+	}
 	bindingLayouts[BINDING_LAYOUT_DRAW_INTERACTION_SM_SKINNED] =
 	{
 		uniformsLayout( BINDING_LAYOUT_DRAW_INTERACTION_SM_SKINNED, true ), defaultMaterialLayout, interactionSmBindingLayout, samplerFourBindingLayout
@@ -1235,6 +1258,7 @@ void idRenderProgManager::Shutdown()
 			bindingLayouts[i][j].Reset();
 		}
 	}
+	rtBindlessLayout.Reset();
 
 	// SRS - Unmap buffer memory using overloaded = operator
 	for( int i = 0; i < constantBuffer.Num(); i++ )

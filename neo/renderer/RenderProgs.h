@@ -1319,6 +1319,10 @@ public:
 		return &bindingLayouts[layoutType];
 	}
 
+	// fork: the bindless layout of the ray traced scene's hit tables (textures in space 1, buffers in
+	// space 2), the last layout of the ray traced interaction programs; null without ray queries on DX12
+	nvrhi::BindingLayoutHandle						rtBindlessLayout;
+
 	idUniformBuffer									renderParmUbo;
 	idArray<idUniformBuffer, NUM_BINDING_LAYOUTS>	bindingParmUbo;
 	idArray<idVec4*, NUM_BINDING_LAYOUTS>			mappedRenderParms;

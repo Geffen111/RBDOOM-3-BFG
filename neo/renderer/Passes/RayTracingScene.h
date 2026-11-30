@@ -52,9 +52,13 @@ GPU skinned meshes that cast shadows into this view's lights are skinned by a co
 (rt_skinning.cs.hlsl, the vertex shaders' maths) into a scratch buffer, and get a BLAS rebuilt
 each view from it.
 
-Alpha tested (perforated) and noselfshadow surfaces, CPU deformed models, and entities with
-skins on static models or per-view shadow suppression are left out of the shadows; they keep
-casting into the shadow map atlas, and the interaction shader multiplies both shadows together.
+Alpha tested (perforated) static surfaces are in the shadow BLAS as non-opaque geometry while
+r_rtShadowsAlphaTested is on: the shadow rays look them up in the hit tables below and test
+their texture, so grates and fences cast holed shadows. Noselfshadow static surfaces, alpha tested
+ones whose test the tables cannot repeat (see R_RTAlphaTestTraceable), CPU deformed models, and
+entities with skins on static models or per-view shadow suppression are left out of the shadows;
+they keep casting into the shadow map atlas, and the interaction shader multiplies both shadows
+together.
 
 For ray traced reflections (Update with reflections set) the scene also holds what the shadows
 leave out but the eye sees: each static model gets a second BLAS of its drawn surfaces that cast
@@ -145,7 +149,7 @@ public:
 	// geometry and material tables for hit shading
 	bool					Update( nvrhi::ICommandList* commandList, const viewDef_t* viewDef, bool reflections = false );
 
-	// hit shading, valid after an Update with reflections
+	// hit shading, valid after an Update that found something to trace (the shadow rays read them too)
 	bool					HasHitTables() const
 	{
 		return hitTablesValid;

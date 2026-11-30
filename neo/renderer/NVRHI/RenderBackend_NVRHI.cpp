@@ -545,8 +545,20 @@ void idRenderBackend::DrawElementsWithCounters( const drawSurf_t* surf, bool sha
 
 		for( int i = 0; i < layouts->Num(); i++ )
 		{
+			// fork: the ray traced scene's bindless descriptor table is bound as it is
+			if( renderProgManager.rtBindlessLayout && ( *layouts )[i] == renderProgManager.rtBindlessLayout )
+			{
+				nvrhi::IBindingSet* table = rtScene ? rtScene->GetDescriptorTable() : nullptr;
+				if( currentBindingSets[i] != table )
+				{
+					currentBindingSets[i] = table;
+					changeState = true;
+				}
+				continue;
+			}
+
 			// SRS - Update currentBindingSets[0] if uniforms binding layout has changed, can happen with push constants even if binding set descriptions match
-			if( !currentBindingSets[i] || *currentBindingSets[i]->getDesc() != pendingBindingSetDescs[bindingLayoutType][i] || ( uniformsLayoutChanged && i == 0 ) )
+			if( !currentBindingSets[i] || currentBindingSets[i]->getDesc() == nullptr || *currentBindingSets[i]->getDesc() != pendingBindingSetDescs[bindingLayoutType][i] || ( uniformsLayoutChanged && i == 0 ) )
 			{
 				currentBindingSets[i] = bindingCache.GetOrCreateBindingSet( pendingBindingSetDescs[bindingLayoutType][i], ( *layouts )[i] );
 				changeState = true;
@@ -1319,6 +1331,23 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			{
 				bindings[4].resourceHandle = tlas;
 			}
+
+			// fork: the hit tables, for alpha tested shadow casters; the bindless table is the last layout
+			if( renderProgManager.rtBindlessLayout )
+			{
+				nvrhi::IBuffer* geometryTable = rtScene->GetGeometryTable();
+				nvrhi::IBuffer* materialTable = rtScene->GetMaterialTable();
+				if( bindings.size() < 7 )
+				{
+					bindings.push_back( nvrhi::BindingSetItem::StructuredBuffer_SRV( 8, geometryTable ) );
+					bindings.push_back( nvrhi::BindingSetItem::StructuredBuffer_SRV( 9, materialTable ) );
+				}
+				else
+				{
+					bindings[5].resourceHandle = geometryTable;
+					bindings[6].resourceHandle = materialTable;
+				}
+			}
 		}
 
 		// samplers: 3
@@ -1439,6 +1468,23 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			else
 			{
 				bindings[4].resourceHandle = tlas;
+			}
+
+			// fork: the hit tables, for alpha tested shadow casters; the bindless table is the last layout
+			if( renderProgManager.rtBindlessLayout )
+			{
+				nvrhi::IBuffer* geometryTable = rtScene->GetGeometryTable();
+				nvrhi::IBuffer* materialTable = rtScene->GetMaterialTable();
+				if( bindings.size() < 7 )
+				{
+					bindings.push_back( nvrhi::BindingSetItem::StructuredBuffer_SRV( 8, geometryTable ) );
+					bindings.push_back( nvrhi::BindingSetItem::StructuredBuffer_SRV( 9, materialTable ) );
+				}
+				else
+				{
+					bindings[5].resourceHandle = geometryTable;
+					bindings[6].resourceHandle = materialTable;
+				}
 			}
 		}
 
