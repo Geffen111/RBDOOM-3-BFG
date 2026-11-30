@@ -18,8 +18,9 @@ The upstream readme follows unchanged after this section.
 | Volumetric lighting and fog | Working on DX12 and Vulkan. |
 | Soft particles, translucent fog, ambient dust | Working on DX12 and Vulkan. |
 | Persistent corpses | Working. Ragdolled demons can stay instead of burning away, up to a cap. |
+| Crouch options | Toggle crouch and gamepad B-button crouch, in Controls. |
 | Parallax occlusion mapping | Working on DX12, with height maps derived from normal maps. Vulkan compiled but not yet tested. |
-| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, volumetric fog, ambient dust, soft particles and parallax mapping are in System Options. Corpses is in Game Options. |
+| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, volumetric fog, ambient dust, soft particles and parallax mapping are in System Options. Corpses is in Game Options. Toggle Crouch and Gamepad B Button Crouch are in Controls. |
 | Ray-traced reflections | Planned |
 
 ## Per-object motion vectors (2026-11-29)
@@ -264,6 +265,21 @@ Bodies at rest cost almost nothing with ray-traced shadows. Each skinned entity 
 Tested: 6 imps killed with `g_corpses 4` leave 4 bodies, and the 2 oldest burn away. Setting `g_corpses 0` then burns the rest. With `g_corpses 0` the stock burn-away is unchanged.
 
 Testing note: game-logic tests in the capture harness need `+set com_smp 0`. With the game on its own thread, prints from game code do not reach the console log, and in the unfocused test window monster scripts did not advance.
+
+## Crouch options
+
+Two rows in Settings > Controls:
+- **Toggle Crouch** (`in_toggleCrouch`, an existing engine cvar with no menu row until now): pressing crouch once crouches, pressing it again stands. It applies to the keyboard and the gamepad.
+- **Gamepad B Button Crouch** (`in_joyBCrouch`, new): the B button (Circle on PlayStation pads) crouches too. Right-stick click still does.
+
+| Cvar | Default | Purpose |
+|------|---------|---------|
+| `in_toggleCrouch` | `0` | crouch is a toggle instead of held |
+| `in_joyBCrouch` | `0` | gamepad B crouches while it has no binding of its own |
+
+B has no in-game binding in the stock controller layouts, and `joy_360_0.cfg` clears it (`bind "JOY2" ""`) each time a layout loads, for example when lefty flip changes. So B-button crouch is not written as a bind: the input code treats an unbound B as crouch while the option is on. If you bind B to something yourself, your binding wins. B stays "back" in the menus.
+
+Tested: both rows toggle and are saved to the config. With Toggle Crouch on, one tap of C on alphalabs1 crouched the player, who stayed down until the next tap. B-button crouch has not been tried with a real controller yet.
 
 ## Parallax occlusion mapping
 

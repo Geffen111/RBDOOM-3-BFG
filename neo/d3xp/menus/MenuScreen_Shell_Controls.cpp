@@ -37,7 +37,9 @@ enum contorlsMenuCmds_t
 	CONTROLS_CMD_GAMEPAD,
 	CONTROLS_CMD_GAMEPAD_ENABLED,
 	CONTROLS_CMD_INVERT,
-	CONTROLS_CMD_MOUSE_SENS
+	CONTROLS_CMD_MOUSE_SENS,
+	CONTROLS_CMD_TOGGLE_CROUCH,	// fork; each command is also its row's index
+	CONTROLS_CMD_B_CROUCH		// fork
 };
 
 /*
@@ -116,6 +118,26 @@ void idMenuScreen_Shell_Controls::Initialize( idMenuHandler* data )
 	control->SetDataSource( &controlData, idMenuDataSource_ControlSettings::CONTROLS_FIELD_MOUSE_SENS );
 	control->SetupEvents( 2, options->GetChildren().Num() );
 	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, CONTROLS_CMD_MOUSE_SENS );
+	control->RegisterEventObserver( helpWidget );
+	options->AddChild( control );
+
+	// fork: in_toggleCrouch, for the keyboard and the gamepad
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TOGGLE );
+	control->SetLabel( "Toggle Crouch" );
+	control->SetDataSource( &controlData, idMenuDataSource_ControlSettings::CONTROLS_FIELD_TOGGLE_CROUCH );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, CONTROLS_CMD_TOGGLE_CROUCH );
+	control->RegisterEventObserver( helpWidget );
+	options->AddChild( control );
+
+	// fork: in_joyBCrouch. It lives here rather than on the Gamepad screen, which already shows all 8 rows its SWF has.
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TOGGLE );
+	control->SetLabel( "Gamepad B Button Crouch" );
+	control->SetDataSource( &controlData, idMenuDataSource_ControlSettings::CONTROLS_FIELD_B_CROUCH );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, CONTROLS_CMD_B_CROUCH );
 	control->RegisterEventObserver( helpWidget );
 	options->AddChild( control );
 
@@ -302,6 +324,24 @@ bool idMenuScreen_Shell_Controls::HandleAction( idWidgetAction& action, const id
 					}
 					break;
 				}
+				case CONTROLS_CMD_TOGGLE_CROUCH:
+				{
+					controlData.AdjustField( idMenuDataSource_ControlSettings::CONTROLS_FIELD_TOGGLE_CROUCH, 1 );
+					if( options != NULL )
+					{
+						options->Update();
+					}
+					break;
+				}
+				case CONTROLS_CMD_B_CROUCH:
+				{
+					controlData.AdjustField( idMenuDataSource_ControlSettings::CONTROLS_FIELD_B_CROUCH, 1 );
+					if( options != NULL )
+					{
+						options->Update();
+					}
+					break;
+				}
 				case CONTROLS_CMD_GAMEPAD_ENABLED:
 				{
 					controlData.AdjustField( idMenuDataSource_ControlSettings::CONTROLS_FIELD_GAMEPAD_ENABLED, 1 );
@@ -346,6 +386,7 @@ bool idMenuScreen_Shell_Controls::HandleAction( idWidgetAction& action, const id
 extern idCVar in_mouseInvertLook;
 extern idCVar in_mouseSpeed;
 extern idCVar in_useJoystick;
+extern idCVar in_joyBCrouch;
 
 /*
 ========================
@@ -369,6 +410,8 @@ void idMenuScreen_Shell_Controls::idMenuDataSource_ControlSettings::LoadData()
 	float mouseSpeed = ( ( in_mouseSpeed.GetFloat() - 0.25f ) / ( 4.0f - 0.25 ) ) * 100.0f;
 	fields[ CONTROLS_FIELD_MOUSE_SENS ].SetFloat( mouseSpeed );
 	fields[ CONTROLS_FIELD_GAMEPAD_ENABLED ].SetBool( in_useJoystick.GetBool() );
+	fields[ CONTROLS_FIELD_TOGGLE_CROUCH ].SetBool( cvarSystem->GetCVarBool( "in_toggleCrouch" ) );	// fork
+	fields[ CONTROLS_FIELD_B_CROUCH ].SetBool( in_joyBCrouch.GetBool() );	// fork
 
 	originalFields = fields;
 }
@@ -385,6 +428,8 @@ void idMenuScreen_Shell_Controls::idMenuDataSource_ControlSettings::CommitData()
 	float mouseSpeed = 0.25f + ( ( 4.0f - 0.25 ) * ( fields[ CONTROLS_FIELD_MOUSE_SENS ].ToFloat() / 100.0f ) );
 	in_mouseSpeed.SetFloat( mouseSpeed );
 	in_useJoystick.SetBool( fields[ CONTROLS_FIELD_GAMEPAD_ENABLED ].ToBool() );
+	cvarSystem->SetCVarBool( "in_toggleCrouch", fields[ CONTROLS_FIELD_TOGGLE_CROUCH ].ToBool() );	// fork
+	in_joyBCrouch.SetBool( fields[ CONTROLS_FIELD_B_CROUCH ].ToBool() );	// fork
 
 	cvarSystem->SetModifiedFlags( CVAR_ARCHIVE );
 
@@ -399,7 +444,7 @@ idMenuScreen_Shell_Controls::idMenuDataSource_AudioSettings::AdjustField
 */
 void idMenuScreen_Shell_Controls::idMenuDataSource_ControlSettings::AdjustField( const int fieldIndex, const int adjustAmount )
 {
-	if( fieldIndex == CONTROLS_FIELD_INVERT_MOUSE || fieldIndex == CONTROLS_FIELD_GAMEPAD_ENABLED )
+	if( fieldIndex == CONTROLS_FIELD_INVERT_MOUSE || fieldIndex == CONTROLS_FIELD_GAMEPAD_ENABLED || fieldIndex == CONTROLS_FIELD_TOGGLE_CROUCH || fieldIndex == CONTROLS_FIELD_B_CROUCH )
 	{
 		fields[ fieldIndex ].SetBool( !fields[ fieldIndex ].ToBool() );
 	}
@@ -429,6 +474,16 @@ bool idMenuScreen_Shell_Controls::idMenuDataSource_ControlSettings::IsDataChange
 	}
 
 	if( fields[ CONTROLS_FIELD_GAMEPAD_ENABLED ].ToFloat() != originalFields[ CONTROLS_FIELD_GAMEPAD_ENABLED ].ToFloat() )
+	{
+		return true;
+	}
+
+	if( fields[ CONTROLS_FIELD_TOGGLE_CROUCH ].ToBool() != originalFields[ CONTROLS_FIELD_TOGGLE_CROUCH ].ToBool() )
+	{
+		return true;
+	}
+
+	if( fields[ CONTROLS_FIELD_B_CROUCH ].ToBool() != originalFields[ CONTROLS_FIELD_B_CROUCH ].ToBool() )
 	{
 		return true;
 	}

@@ -50,6 +50,9 @@ idCVar in_useJoystick( "in_useJoystick", "0", CVAR_ARCHIVE | CVAR_BOOL, "enables
 idCVar in_joystickRumble( "in_joystickRumble", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "enable joystick rumble" );
 idCVar in_invertLook( "in_invertLook", "0", CVAR_ARCHIVE | CVAR_BOOL, "inverts the look controls so the forward looks up (flight controls) - the proper way to play games!" );
 idCVar in_mouseInvertLook( "in_mouseInvertLook", "0", CVAR_ARCHIVE | CVAR_BOOL, "inverts the look controls so the forward looks up (flight controls) - the proper way to play games!" );
+// fork: B (JOY2) has no in-game bind in the stock layouts, and joy_360_0.cfg clears it on every layout load.
+// So this is honoured in idUsercmdGenLocal::Key rather than written as a bind, and a bind the player gives B wins.
+idCVar in_joyBCrouch( "in_joyBCrouch", "0", CVAR_ARCHIVE | CVAR_BOOL, "the gamepad B button crouches while it has no binding of its own" );
 
 /*
 ================
@@ -1316,6 +1319,20 @@ void idUsercmdGenLocal::Key( int keyNum, bool down )
 	keyState[ keyNum ] = down;
 
 	int action = idKeyInput::GetUsercmdAction( keyNum );
+	if( keyNum == K_JOY2 && action == UB_NONE )
+	{
+		// fork: B-button crouch. The release does what the press did, so turning the option off while B is
+		// held (B is also "back" in the menus) can't leave the player crouched.
+		static bool joy2Crouches = false;
+		if( down )
+		{
+			joy2Crouches = in_joyBCrouch.GetBool() && idKeyInput::GetBinding( keyNum )[0] == '\0';
+		}
+		if( joy2Crouches )
+		{
+			action = UB_MOVEDOWN;
+		}
+	}
 
 	if( down )
 	{
