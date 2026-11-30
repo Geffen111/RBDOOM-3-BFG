@@ -536,7 +536,8 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 								.setVisibility( nvrhi::ShaderType::Pixel )
 								.addItem( nvrhi::BindingLayoutItem::Texture_SRV( 0 ) )		// stage texture
 								.addItem( nvrhi::BindingLayoutItem::Texture_SRV( 1 ) )		// linear depth of the opaque scene
-								.addItem( nvrhi::BindingLayoutItem::Texture_SRV( 2 ) );		// integrated volumetric fog
+								.addItem( nvrhi::BindingLayoutItem::Texture_SRV( 2 ) )		// integrated volumetric fog
+								.addItem( nvrhi::BindingLayoutItem::Texture_SRV( 3 ) );		// fork: the fog's light per froxel, for r_particleEnvTint
 
 	auto textureFogLayout = device->createBindingLayout( textureFogLayoutDesc );
 

@@ -17,10 +17,11 @@ The upstream readme follows unchanged after this section.
 | Ray-traced shadows | Working on DX12 for the world, movers and skinned characters. Alpha-tested static surfaces (grates) still use shadow maps. |
 | Volumetric lighting and fog | Working on DX12 and Vulkan. |
 | Soft particles, translucent fog, ambient dust | Working on DX12 and Vulkan. |
+| Particle lighting | Working on DX12 and Vulkan: smoke and steam take on the colour of the light round them. |
 | Persistent corpses | Working. Ragdolled demons can stay instead of burning away, up to a cap. |
 | Crouch options | Toggle crouch and gamepad B-button crouch, in Controls. |
 | Parallax occlusion mapping | Working on DX12, with height maps derived from normal maps. Vulkan compiled but not yet tested. |
-| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, volumetric fog, ambient dust, soft particles and parallax mapping are in System Options. Corpses is in Game Options. Toggle Crouch and Gamepad B Button Crouch are in Controls. |
+| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, volumetric fog, ambient dust, soft particles, particle lighting and parallax mapping are in System Options. Corpses is in Game Options. Toggle Crouch and Gamepad B Button Crouch are in Controls. |
 | Ray-traced reflections | Planned |
 
 ## Per-object motion vectors (2026-11-29)
@@ -219,13 +220,17 @@ Tested on alphalabs1 on the RTX 5090. With fog shadows off, the cyan light under
 
 Translucent surfaces are fogged at their own depth (next section). Not done yet: post-process surfaces (glass distortion, heat haze) are not fogged, and there is no per-map or per-area density.
 
-## Soft particles, translucent fog and ambient dust
+## Soft particles, translucent fog, particle lighting and ambient dust
 
 **Soft particles** (`r_softParticles 1`, on by default): smoke, steam and other particle sprites fade out over the last 12 units in front of the wall or floor behind them, instead of cutting a hard line where their quads meet geometry. It applies to `.prt` particle systems and `deform particle` surfaces, works with or without the fog, and other translucent surfaces (decals, glass) are left alone.
 
 **Translucent surfaces fogged at their own depth** (`r_volumetricFogTranslucents 1`): with the volumetric fog on, the opaque scene is fogged first, then translucent surfaces draw on top and each one looks the fog up at its own depth. Smoke in a hazy corridor now hides some of the haze behind it, where before the far wall's haze was laid over the smoke as well. Alpha-blended, premultiplied and additive stages are exact; modulating stages fade towards no effect with distance. Custom-program stages (`program` / `vertexProgram`), screen texgen, cinematic and GUI stages are not fogged.
 
-Both use `builtin/texture_color_fog`, which replaces `builtin/texture_color` for the affected stages, and a linear depth copy of the opaque scene made before the translucent surfaces draw (`builtin/fog/linear_depth.cs.hlsl`).
+**Particle lighting** (`r_particleEnvTint 0.3`, needs `r_volumetricFog 1`): Doom 3 particles are unlit, so smoke kept its authored grey under a red alarm light. Now alpha-blended and premultiplied particles (smoke, steam, dust clouds) take on part of the colour of the light at their own position, and a little of its brightness. The light comes from the fog's per-froxel light, the same light the ambient dust uses, so it includes dynamic and flickering lights and their shadows. Additive particles (fire, sparks, muzzle flashes) give off light and are left as they are. A strongly coloured light is moved towards white before it is used, the colour fades out in near darkness where it is mostly noise, and the brightness change stays within 0.25 to 2 times the authored brightness. It is in System Options as "Particle Lighting": Off, Subtle (0.3), Medium (0.6) or Strong (1.0).
+
+Without the volumetric fog there is no light volume, and particles stay as authored. Baked light grids could serve then, but the stock maps ship without them.
+
+All three use `builtin/texture_color_fog`, which replaces `builtin/texture_color` for the affected stages, and a linear depth copy of the opaque scene made before the translucent surfaces draw (`builtin/fog/linear_depth.cs.hlsl`).
 
 **Ambient dust** (`r_ambientDust 1`, needs `r_volumetricFog 1`): a few thousand motes float in a box that travels with the camera. Each mote is lit only by the light the fog gathered at its position, so the air looks empty in the dark and motes glint in light shafts and lamp glow. Everything comes from a hash of the instance id in the vertex shader, so there is no vertex data or CPU work. With TAA or DLSS the motes are drawn after the temporal resolve, at output resolution, because motes a pixel or two wide have no motion vectors of their own and the resolve averaged them away in a camera turn (`builtin/fog/ambient_dust.*.hlsl`).
 
@@ -233,7 +238,9 @@ Both use `builtin/texture_color_fog`, which replaces `builtin/texture_color` for
 |---|---|---|
 | `r_softParticles` | `1` | Fade particles into geometry |
 | `r_softParticleDistance` | `12` | Fade distance in game units |
-| `r_softParticleDebug` | `0` | 1 fade, 2 scene depth, 3 stage colour, 4 fog transmittance, 5 fog light, drawn opaque on the affected stages |
+| `r_softParticleDebug` | `0` | 1 fade, 2 scene depth, 3 stage colour, 4 fog transmittance, 5 fog light, 6 the light at the particle, 7 the particle lighting tint (halved), drawn opaque on the affected stages |
+| `r_particleEnvTint` | `0.3` | How far blended particles take on the colour and level of the light round them; 0 = as authored |
+| `r_particleEnvTintLevel` | `1` | The light level at which a particle's brightness is left as authored |
 | `r_volumetricFogTranslucents` | `1` | Draw translucent surfaces after the fog and fog each at its own depth |
 | `r_ambientDust` | `0` | Turn the motes on |
 | `r_ambientDustDensity` | `40` | Motes per 100x100x100 units |
@@ -241,6 +248,8 @@ Both use `builtin/texture_color_fog`, which replaces `builtin/texture_color` for
 | `r_ambientDustSize`, `r_ambientDustSpeed`, `r_ambientDustRange` | `0.2`, `1.5`, `384` | Mote radius, drift speed and the edge of the box round the camera, in game units |
 
 Tested on alphalabs1 with a spawned `alphalabs1_hall_smoke` emitter on the RTX 5090, on DX12 and Vulkan. Without particles in view the old and new fog orders give the same image. Cost at 3840x2160 with `com_speeds`: soft particles +0.04 ms, which includes the linear depth pass; translucents fogged at their own depth +0.02 ms; ambient dust +0.006 ms.
+
+Particle lighting, tested the same way with a red light spawned next to the smoke. At 0.3 the smoke turns slightly pink under the red light and slightly cooler in the white corridor, and at 1.0 clearly red. In the white corridor the smoke is about 4% darker at 0.3. Cost at 3840x2160 with the camera inside the smoke: +0.06 ms (3.00 to 3.06 ms, two runs of 230 frames each). On Vulkan the smoke turns red the same way.
 
 ## Persistent corpses
 

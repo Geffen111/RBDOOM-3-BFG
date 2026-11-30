@@ -4243,6 +4243,8 @@ extern idCVar r_volumetricFogTranslucents;
 extern idCVar r_softParticles;
 extern idCVar r_softParticleDistance;
 extern idCVar r_softParticleDebug;
+extern idCVar r_particleEnvTint;
+extern idCVar r_particleEnvTintLevel;
 extern idCVar r_ambientDust;
 
 /*
@@ -4698,7 +4700,12 @@ int idRenderBackend::DrawShaderPasses( const drawSurf_t* const* const drawSurfs,
 					const idVec4 translucentParm( softParticle ? r_softParticleDistance.GetFloat() : 0.0f, float( R_TranslucentBlendMode( stageGLState ) ), fogged ? 1.0f : 0.0f, float( r_softParticleDebug.GetInteger() ) );
 					SetFragmentParm( RENDERPARM_TRANSLUCENT, translucentParm.ToFloatPtr() );
 					SetFragmentParm( RENDERPARM_FOG_VOLUME, translucentFogVolumeParm.ToFloatPtr() );
-					SetFragmentParm( RENDERPARM_FOG_SCREEN, translucentFogScreenParm.ToFloatPtr() );
+
+					// fork: particles take on the colour of the fog's light round them (z = strength, w = level)
+					idVec4 fogScreenParm = translucentFogScreenParm;
+					fogScreenParm.z = ( fogged && surf->softParticle && translucentLightVolume != nullptr ) ? r_particleEnvTint.GetFloat() : 0.0f;
+					fogScreenParm.w = r_particleEnvTintLevel.GetFloat();
+					SetFragmentParm( RENDERPARM_FOG_SCREEN, fogScreenParm.ToFloatPtr() );
 				}
 				else if( surf->jointCache )
 				{
@@ -5162,6 +5169,7 @@ void idRenderBackend::PrepareTranslucents( const viewDef_t* _viewDef )
 	translucentFogValid = false;
 	translucentDepth = nullptr;
 	translucentFogVolume = nullptr;
+	translucentLightVolume = nullptr;
 
 	const bool fogged = r_volumetricFog.GetBool() && ( r_volumetricFogTranslucents.GetBool() || r_ambientDust.GetBool() );
 	if( !r_softParticles.GetBool() && !fogged )
@@ -5369,6 +5377,7 @@ void idRenderBackend::DrawVolumetricFog( const viewDef_t* _viewDef )
 	// translucent surfaces drawn after this sample the volume at their own depth
 	translucentFogValid = true;
 	translucentFogVolume = volumetricFogPass->GetIntegratedVolume( true );
+	translucentLightVolume = volumetricFogPass->GetLightVolume();
 	volumetricFogPass->GetTranslucentParms( translucentFogVolumeParm, translucentFogScreenParm );
 
 	// the compute passes replaced the command list's graphics state: make the next draw set it again

@@ -51,6 +51,7 @@ extern idCVar r_volumetricFog;
 extern idCVar r_volumetricFogDensity;
 extern idCVar r_ambientDust;
 extern idCVar r_softParticles;
+extern idCVar r_particleEnvTint;
 extern idCVar r_parallaxOcclusion;
 extern idCVar r_parallaxDerivedScale;
 extern idCVar r_graphicsAPI;
@@ -67,6 +68,14 @@ static int R_VolumetricFogMenuLevel()
 	}
 	const float density = r_volumetricFogDensity.GetFloat();
 	return ( density <= 0.035f ) ? 1 : ( ( density <= 0.07f ) ? 2 : 3 );
+}
+
+// the menu's particle lighting setting: 0 off, then subtle, medium and strong by r_particleEnvTint
+static const float particleTintLevels[] = { 0.0f, 0.3f, 0.6f, 1.0f };
+static int R_ParticleTintMenuLevel()
+{
+	const float tint = r_particleEnvTint.GetFloat();
+	return ( tint <= 0.0f ) ? 0 : ( ( tint <= 0.45f ) ? 1 : ( ( tint <= 0.8f ) ? 2 : 3 ) );
 }
 
 // the menu's parallax occlusion setting: 0 off, then subtle, normal and deep by derived depth
@@ -211,6 +220,14 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler* data )
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_SOFT_PARTICLES );
 	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
 	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_SOFT_PARTICLES );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Particle Lighting" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_PARTICLE_TINT );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_PARTICLE_TINT );
 	options->AddChild( control );
 
 	control = new( TAG_SWF ) idMenuWidget_ControlButton();
@@ -563,6 +580,7 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData
 	originalVolumetricFogDensity = r_volumetricFogDensity.GetFloat();
 	originalAmbientDust = r_ambientDust.GetInteger();
 	originalSoftParticles = r_softParticles.GetInteger();
+	originalParticleTint = r_particleEnvTint.GetFloat();
 	originalParallax = r_parallaxOcclusion.GetInteger();
 	originalParallaxScale = r_parallaxDerivedScale.GetFloat();
 
@@ -814,6 +832,18 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 			static const int numValues = 2;
 			static const int values[numValues] = { 0, 1 };
 			r_softParticles.SetInteger( AdjustOption( r_softParticles.GetInteger(), values, numValues, adjustAmount ) );
+			break;
+		}
+		case SYSTEM_FIELD_PARTICLE_TINT:
+		{
+			// the tint comes from the volumetric fog's light, so it needs the fog on
+			if( !r_volumetricFog.GetBool() )
+			{
+				break;
+			}
+			static const int numValues = 4;
+			static const int values[numValues] = { 0, 1, 2, 3 };
+			r_particleEnvTint.SetFloat( particleTintLevels[ AdjustOption( R_ParticleTintMenuLevel(), values, numValues, adjustAmount ) ] );
 			break;
 		}
 		case SYSTEM_FIELD_PARALLAX:
@@ -1093,6 +1123,15 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 		{
 			return r_softParticles.GetBool() ? "#str_swf_enabled" : "#str_swf_disabled";
 		}
+		case SYSTEM_FIELD_PARTICLE_TINT:
+		{
+			if( !r_volumetricFog.GetBool() )
+			{
+				return "Needs Volumetric Fog";
+			}
+			static const char* levels[] = { "#str_swf_disabled", "Subtle", "Medium", "Strong" };
+			return levels[ R_ParticleTintMenuLevel() ];
+		}
 		case SYSTEM_FIELD_PARALLAX:
 		{
 			static const char* levels[] = { "#str_swf_disabled", "Subtle", "Normal", "Deep" };
@@ -1241,6 +1280,7 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 			originalRTShadows != r_rtShadows.GetInteger() || originalRTShadowSoftness != r_rtShadowsLightRadius.GetFloat() ||
 			originalVolumetricFog != r_volumetricFog.GetInteger() || originalVolumetricFogDensity != r_volumetricFogDensity.GetFloat() ||
 			originalAmbientDust != r_ambientDust.GetInteger() || originalSoftParticles != r_softParticles.GetInteger() ||
+			originalParticleTint != r_particleEnvTint.GetFloat() ||
 			originalParallax != r_parallaxOcclusion.GetInteger() || originalParallaxScale != r_parallaxDerivedScale.GetFloat() )
 	{
 		return true;

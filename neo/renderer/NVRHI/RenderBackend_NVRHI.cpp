@@ -215,6 +215,7 @@ void idRenderBackend::Init()
 	translucentFogValid = false;
 	translucentDepth = nullptr;
 	translucentFogVolume = nullptr;
+	translucentLightVolume = nullptr;
 	translucentFogVolumeParm.Zero();
 	translucentFogScreenParm.Zero();
 	currentParallaxTexture = nullptr;
@@ -760,6 +761,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 		{
 			fogVolume = volumetricFogPass->GetIntegratedVolume( false );
 		}
+		// without the fog's light, the volume without fog: black light, which leaves particles as authored
+		nvrhi::ITexture* lightVolume = translucentLightVolume ? translucentLightVolume : fogVolume;
 
 		if( type == BINDING_LAYOUT_TEXTURE_FOG_SKINNED )
 		{
@@ -781,7 +784,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 		{
 			nvrhi::BindingSetItem::Texture_SRV( 0, ( nvrhi::ITexture* )GetImageAt( 0 )->GetTextureID() ),
 			nvrhi::BindingSetItem::Texture_SRV( 1, linearDepth ),
-			nvrhi::BindingSetItem::Texture_SRV( 2, fogVolume )
+			nvrhi::BindingSetItem::Texture_SRV( 2, fogVolume ),
+			nvrhi::BindingSetItem::Texture_SRV( 3, lightVolume )
 		};
 
 		desc[2].bindings =

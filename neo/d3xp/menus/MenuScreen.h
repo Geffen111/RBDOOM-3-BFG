@@ -1377,6 +1377,7 @@ public:
 			SYSTEM_FIELD_VOLUMETRIC_FOG,	// fork: lit volumetric fog
 			SYSTEM_FIELD_AMBIENT_DUST,		// fork: dust motes lit by the fog
 			SYSTEM_FIELD_SOFT_PARTICLES,	// fork: particles fade into geometry
+			SYSTEM_FIELD_PARTICLE_TINT,		// fork: particles take on the colour of the light round them
 			SYSTEM_FIELD_PARALLAX,			// fork: parallax occlusion mapping
 			// RB begin
 			SYSTEM_FIELD_RENDERMODE,
@@ -1435,6 +1436,7 @@ public:
 		float originalVolumetricFogDensity;
 		int originalAmbientDust;
 		int originalSoftParticles;
+		float originalParticleTint;
 		int originalParallax;
 		float originalParallaxScale;
 

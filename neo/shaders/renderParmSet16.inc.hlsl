@@ -56,7 +56,7 @@ struct renderParmSet16_t
 
 	float4 rpTranslucent;		// x = soft particle fade distance (0 = off), y = blend mode, z = 1 to apply the volumetric fog
 	float4 rpFogVolume;			// x = distance of the fog volume's first slice, y = slices per unit of log distance, z = 1 / slices
-	float4 rpFogScreen;			// xy = render pixel to fog volume texture coordinate
+	float4 rpFogScreen;			// xy = render pixel to fog volume texture coordinate, z = r_particleEnvTint, w = r_particleEnvTintLevel
 };
 
 #if USE_PUSH_CONSTANTS

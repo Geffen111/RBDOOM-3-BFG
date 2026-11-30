@@ -427,6 +427,7 @@ private:
 	bool                            translucentFogValid;    // the volumetric fog ran for this view
 	nvrhi::ITexture*                translucentDepth;       // linear depth of the opaque scene, nullptr when not made for this view
 	nvrhi::ITexture*                translucentFogVolume;
+	nvrhi::ITexture*                translucentLightVolume; // the fog's light per froxel, for r_particleEnvTint
 	idVec4                          translucentFogVolumeParm;
 	idVec4                          translucentFogScreenParm;
 	ParallaxHeightPass*				parallaxHeightPass;		// height maps derived from normal maps

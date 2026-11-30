@@ -167,6 +167,10 @@ public:
 	// without fog, a volume that leaves everything as it is
 	nvrhi::ITexture*        GetIntegratedVolume( bool fogged ) const;
 
+	// fork: the light arriving in each froxel (rgb light * phase) of the last Finish, which tints particles
+	// with r_particleEnvTint; without it, the integrated volume without fog, whose rgb is black
+	nvrhi::ITexture*        GetLightVolume() const;
+
 	// RENDERPARM_FOG_VOLUME and RENDERPARM_FOG_SCREEN for translucent stages, after Finish
 	void                    GetTranslucentParms( idVec4& volumeParm, idVec4& screenParm ) const;
 

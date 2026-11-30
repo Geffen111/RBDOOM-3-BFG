@@ -34,6 +34,11 @@ along with Doom 3 BFG Edition Source Code.  If not, see <http://www.gnu.org/lice
 //     (1 - a) * fogged background + a * ( T * c + S )
 // so alpha blended stages output T * c + S, and additive stages, which add a * c, output T * c.
 // Modulating stages cannot add S through their blend; they fade towards no change by T.
+//
+// Environment tint (r_particleEnvTint, rpFogScreen.z): particles are unlit, so smoke keeps its authored
+// colour under a red alarm light or in a dark corner. Alpha blended and premultiplied particles (smoke,
+// steam, dust) take on part of the colour of the light at their own position, from the fog's per froxel
+// light, and a little of its level. Additive particles (fire, sparks) give off light and are left alone.
 
 #include "global_inc.hlsl"
 #include "renderParmSet16.inc.hlsl"
@@ -43,6 +48,7 @@ along with Doom 3 BFG Edition Source Code.  If not, see <http://www.gnu.org/lice
 Texture2D			t_BaseColor		: register( t0 VK_DESCRIPTOR_SET( 1 ) );
 Texture2D<float>	t_LinearDepth	: register( t1 VK_DESCRIPTOR_SET( 1 ) );	// distance along the view direction of the opaque scene
 Texture3D<float4>	t_Fog			: register( t2 VK_DESCRIPTOR_SET( 1 ) );	// rgb in-scattered light, a transmittance, from the camera
+Texture3D<float4>	t_Light			: register( t3 VK_DESCRIPTOR_SET( 1 ) );	// rgb light * phase arriving in each froxel
 
 SamplerState		s_Sampler		: register( s0 VK_DESCRIPTOR_SET( 2 ) );
 SamplerState		s_LinearClamp	: register( s1 VK_DESCRIPTOR_SET( 2 ) );
@@ -91,14 +97,42 @@ void main( in PS_IN fragment, out PS_OUT result )
 		fade = saturate( ( sceneDistance - distance ) / pc.rpTranslucent.x );
 	}
 
+	const float slice = log( max( distance, pc.rpFogVolume.x ) / pc.rpFogVolume.x ) * pc.rpFogVolume.y;
+	const float2 fogXY = fragment.position.xy * pc.rpFogScreen.xy;
+
+	// environment tint
+	float3 light = float3( 0.0, 0.0, 0.0 );
+	float3 envTint = float3( 1.0, 1.0, 1.0 );
+	const float tintStrength = pc.rpFogScreen.z;
+	if( tintStrength > 0.0 && ( mode == BLEND_ALPHA || mode == BLEND_PREMULTIPLIED ) )
+	{
+		// as the ambient dust reads it: the injection leaves out the 1 / 4 pi of the phase function
+		light = t_Light.SampleLevel( s_LinearClamp, float3( fogXY, slice * pc.rpFogVolume.z ), 0 ).rgb * ( 1.0 / ( 4.0 * 3.14159265 ) );
+		light /= pc.rpFogScreen.w;
+
+		const float level = dot( light, float3( 0.2126, 0.7152, 0.0722 ) );
+
+		// the light's colour at the level of the authored colour (luminance 1); a saturated light is moved
+		// towards white until no channel is over 2.5, and in near darkness, where the light's colour is
+		// mostly noise, the hue fades out
+		float3 hue = light / max( level, 0.0001 );
+		const float over = max( hue.r, max( hue.g, hue.b ) ) - 1.0;
+		hue = lerp( float3( 1.0, 1.0, 1.0 ), hue, saturate( 1.5 / max( over, 0.0001 ) ) );
+		const float hueWeight = tintStrength * saturate( level * 4.0 );
+
+		// and half as much of the light's level, kept within 0.25 and 2 of the authored brightness
+		const float brightness = lerp( 1.0, clamp( level, 0.25, 2.0 ), tintStrength * 0.5 );
+
+		envTint = lerp( float3( 1.0, 1.0, 1.0 ), hue, hueWeight ) * brightness;
+		color.rgb *= envTint;
+	}
+
 	float3 inScattered = float3( 0.0, 0.0, 0.0 );
 	float transmittance = 1.0;
 	if( pc.rpTranslucent.z > 0.0 )
 	{
-		float slice = log( max( distance, pc.rpFogVolume.x ) / pc.rpFogVolume.x ) * pc.rpFogVolume.y;
-
 		float3 texcoord;
-		texcoord.xy = fragment.position.xy * pc.rpFogScreen.xy;
+		texcoord.xy = fogXY;
 		texcoord.z = ( slice - 0.5 ) * pc.rpFogVolume.z;	// texel z holds the integral up to the far side of slice z
 
 		float4 fog = t_Fog.SampleLevel( s_LinearClamp, texcoord, 0 );
@@ -165,5 +199,13 @@ void main( in PS_IN fragment, out PS_OUT result )
 	else if( pc.rpTranslucent.w == 5.0 )
 	{
 		result.color = float4( inScattered, 1.0 );
+	}
+	else if( pc.rpTranslucent.w == 6.0 )
+	{
+		result.color = float4( light, 1.0 );
+	}
+	else if( pc.rpTranslucent.w == 7.0 )
+	{
+		result.color = float4( envTint * 0.5, 1.0 );
 	}
 }

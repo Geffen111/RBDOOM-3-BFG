@@ -42,7 +42,9 @@ idCVar r_volumetricFogShadows( "r_volumetricFogShadows", "1", CVAR_RENDERER | CV
 idCVar r_volumetricFogTranslucents( "r_volumetricFogTranslucents", "1", CVAR_RENDERER | CVAR_BOOL, "draw translucent surfaces after the volumetric fog and fog each at its own depth; 0 fogs them at the depth of the wall behind" );
 
 idCVar r_softParticles( "r_softParticles", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "particles fade out where they meet geometry instead of cutting a hard edge" );
-idCVar r_softParticleDebug( "r_softParticleDebug", "0", CVAR_RENDERER | CVAR_INTEGER, "1 = show the soft particle fade, 2 = the scene's linear depth, 3 = the stage colour, opaque, 4 = the fog's transmittance to it, 5 = the fog's in-scattered light", 0, 5 );
+idCVar r_softParticleDebug( "r_softParticleDebug", "0", CVAR_RENDERER | CVAR_INTEGER, "1 = show the soft particle fade, 2 = the scene's linear depth, 3 = the stage colour, opaque, 4 = the fog's transmittance to it, 5 = the fog's in-scattered light, 6 = the light at the particle over r_particleEnvTintLevel, 7 = the environment tint", 0, 7 );
+idCVar r_particleEnvTint( "r_particleEnvTint", "0.3", CVAR_RENDERER | CVAR_FLOAT | CVAR_ARCHIVE, "how far smoke, steam and other blended particles take on the colour and level of the light round them, from the volumetric fog's light (needs r_volumetricFog 1); 0 = as authored", 0.0f, 1.0f );
+idCVar r_particleEnvTintLevel( "r_particleEnvTintLevel", "1.0", CVAR_RENDERER | CVAR_FLOAT, "the light level at which r_particleEnvTint leaves a particle's brightness as authored", 0.001f, 1000.0f );
 idCVar r_softParticleDistance( "r_softParticleDistance", "12", CVAR_RENDERER | CVAR_FLOAT, "game units in front of geometry over which particles fade out", 0.5f, 256.0f );
 
 idCVar r_ambientDust( "r_ambientDust", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "dust motes in the air round the camera, lit by the volumetric fog's light (needs r_volumetricFog 1)" );
@@ -541,6 +543,12 @@ nvrhi::ITexture* VolumetricFogPass::LinearizeDepth( nvrhi::ICommandList* command
 nvrhi::ITexture* VolumetricFogPass::GetIntegratedVolume( bool fogged ) const
 {
 	return ( fogged && integratedVolume ) ? integratedVolume.Get() : noFogVolume.Get();
+}
+
+nvrhi::ITexture* VolumetricFogPass::GetLightVolume() const
+{
+	// the history volume written by the last Finish holds this frame's blended scattering
+	return ( historyValid && historyVolumes[ historyIndex ^ 1 ] ) ? historyVolumes[ historyIndex ^ 1 ].Get() : noFogVolume.Get();
 }
 
 void VolumetricFogPass::GetTranslucentParms( idVec4& volumeParm, idVec4& screenParm ) const
