@@ -7261,13 +7261,20 @@ void idRenderBackend::CopyRender( const void* data )
 
 		BlitParameters blitParms;
 		blitParms.sourceTexture = ( nvrhi::ITexture* )globalImages->ldrImage->GetTextureID();
-		nvrhi::IFramebuffer* framebuffer = globalFramebuffers.postProcFBO->GetApiObject();
+		Framebuffer* target = globalFramebuffers.postProcFBO;
 		if( cmd->image == globalImages->accumImage )
 		{
-			framebuffer = globalFramebuffers.accumFBO->GetApiObject();
+			target = globalFramebuffers.accumFBO;
 		}
-		blitParms.targetFramebuffer = framebuffer;
-		blitParms.targetViewport = nvrhi::Viewport( cmd->imageWidth, cmd->imageHeight );
+		blitParms.targetFramebuffer = target->GetApiObject();
+
+		// fork: the window sized LDR image goes into a target that is smaller than the window while
+		// DLSS upscales (_currentRender is a 3D render target), so scale the copy to the target's
+		// size. Copying at window size clipped it to the top left of the target, and full screen
+		// effects such as the double vision of a hit showed a magnified block of the screen.
+		const float scaleX = float( target->GetWidth() ) / float( Max( renderSystem->GetWidth(), 1 ) );
+		const float scaleY = float( target->GetHeight() ) / float( Max( renderSystem->GetHeight(), 1 ) );
+		blitParms.targetViewport = nvrhi::Viewport( cmd->imageWidth * scaleX, cmd->imageHeight * scaleY );
 		commonPasses.BlitTexture( commandList, blitParms, &bindingCache );
 
 		cmd->image->CopyFramebuffer( cmd->x, cmd->y, cmd->imageWidth, cmd->imageHeight );

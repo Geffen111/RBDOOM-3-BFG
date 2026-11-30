@@ -117,7 +117,9 @@ GPU cost at 3840x2160 on the RTX 5090, same corridor on alphalabs1, from `com_sp
 
 Doom 3 is light enough that rendering the scene at 4K takes under 2 ms on this card, and DLSS costs about 1.1 ms at 4K output whatever the input size. So upscaling roughly breaks even here, and DLAA costs about 0.9 ms more than TAA. Upscaling starts to pay once the scene gets more expensive, for example with ray tracing. The 4K image was also checked by eye in play.
 
-Not done yet: Vulkan, and testing the effects that copy the screen after the 3D view (the berserk and hell-time screen effects).
+Effects that copy the screen after the 3D view, such as the brief double vision when the player is hit, copy it into `_currentRender`. That image is a 3D render target, so it is smaller than the window while DLSS upscales. The copy used to be made at window size and was clipped to the top-left two thirds of the target, so a hit flashed a magnified block of the screen for a few frames. It is now scaled to the target (`idRenderBackend::CopyRender`). Checked with hits at 3840x2160 in DLSS Quality, with and without Ray Reconstruction and fog, against TAA.
+
+Not done yet: Vulkan, and checking the berserk and hell-time screen effects, which take the same copy path.
 
 ## DLSS Ray Reconstruction
 
