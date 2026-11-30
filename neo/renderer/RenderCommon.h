@@ -571,6 +571,11 @@ struct viewDef_t
 
 	idRenderWorldLocal* renderWorld;
 
+	// fork: every world area model of the render world, for ray traced reflections, which see the
+	// areas out of view too; NULL when they are off
+	const idRenderModel**	rtAreaModels;
+	int					numRTAreaModels;
+
 	idVec3				initialViewAreaOrigin;
 	// Used to find the portalArea that view flooding will take place from.
 	// for a normal view, the initialViewOrigin will be renderView.viewOrg,
@@ -1391,6 +1396,8 @@ bool R_UseObjectMotionVectors();
 bool R_UseDLSSUpscaling();
 bool R_UseDLSSRayReconstruction();
 bool R_UseRayTracedShadows();
+bool R_UseRTReflections();
+float R_RTReflectionsMaxRoughness();
 void R_GetRenderTargetSize( int& width, int& height );
 int R_GetTAAJitterPhases( const viewDef_t* viewDef );
 

@@ -435,6 +435,28 @@ bool R_UseRayTracedShadows()
 
 /*
 =================
+R_UseRTReflections
+
+fork: ray traced reflections. They trace from the Ray Reconstruction guides, which the geometry
+buffer pass writes for them with or without Ray Reconstruction. Ray Reconstruction denoises
+glossy reflections; without it the rays only take the mirror direction, on smoother surfaces
+=================
+*/
+extern idCVar r_rtReflections;
+extern idCVar r_rtReflectionsMaxRoughness;
+extern idCVar r_rtReflectionsMaxRoughnessNoRR;
+bool R_UseRTReflections()
+{
+	return r_rtReflections.GetBool() && backEnd.GetRayTracingScene() != nullptr && backEnd.GetRayTracingScene()->IsSupported();
+}
+
+float R_RTReflectionsMaxRoughness()
+{
+	return R_UseDLSSRayReconstruction() ? r_rtReflectionsMaxRoughness.GetFloat() : Min( r_rtReflectionsMaxRoughness.GetFloat(), r_rtReflectionsMaxRoughnessNoRR.GetFloat() );
+}
+
+/*
+=================
 R_DLSSMenuState / R_RTShadowsMenuState
 
 For the system options menu: 0 = usable, otherwise why not

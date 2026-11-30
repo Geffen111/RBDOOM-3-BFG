@@ -44,6 +44,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "Passes/RayTracingScene.h"
 #include "Passes/VolumetricFogPass.h"
 #include "Passes/ParallaxHeightPass.h"
+#include "Passes/RTReflectionsPass.h"
 
 #include "PipelineCache.h"
 
@@ -177,6 +178,7 @@ private:
 	bool                MainViewTargets( const viewDef_t* _viewDef, nvrhi::ITexture** colorTexture, nvrhi::ITexture** depthTexture ) const;
 	void                PrepareTranslucents( const viewDef_t* _viewDef );
 	void				DrawAmbientDust( const viewDef_t* _viewDef, bool afterResolve );
+	void				DrawRTReflections( const viewDef_t* _viewDef );
 
 	void				SetupInteractionStage( const shaderStage_t* surfaceStage, const float* surfaceRegs, const float lightColor[4],
 			idVec4 matrix[2], float color[4] );
@@ -419,6 +421,9 @@ private:
 	bool							rrGuidesWritten;		// this view's guides are in the _rr* images
 	RayTracingScene*				rtScene;				// ray traced shadow BVHs, outlives ClearCaches
 	bool							rtShadowsActive;		// this view's interactions trace against rtScene
+	bool							rtReflectionsActive;	// this view's scene has the reflection geometry and hit tables
+	float							rtReflectionsFadeRoughness;	// ambient pass: probe specular gives way to them below it; 0 = off
+	RTReflectionsPass*				rtReflectionsPass;
 	VolumetricFogPass*				volumetricFogPass;
 
 	// soft particles and translucent surfaces fogged at their own depth (see PrepareTranslucents)

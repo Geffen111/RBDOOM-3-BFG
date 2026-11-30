@@ -396,6 +396,14 @@ void main( PS_IN fragment, out PS_OUT result )
 	float specAO = ComputeSpecularAO( vDotN, ao, roughness );
 	float3 specularLight = radiance * ( kS * envBRDF.x + envBRDF.y ) * specAO * ( pc.rpSpecularModifier.xyz * 1.0 );
 
+	// fork: ray traced reflections replace the probe's specular where they cover the surface
+	// (rpLocalLightOrigin.w = r_rtReflectionsMaxRoughness, 0 when they are off), with the fade
+	// builtin/rt/reflections_composite uses
+	if( pc.rpLocalLightOrigin.w > 0.0 )
+	{
+		specularLight *= 1.0 - saturate( ( pc.rpLocalLightOrigin.w - roughness ) / max( pc.rpLocalLightOrigin.w * 0.2, 1e-4 ) );
+	}
+
 	// Marmoset Horizon Fade trick
 	const half horizonFade = 1.3;
 	half horiz = saturate( 1.0 + horizonFade * saturate( dot3( reflectionVector, globalNormal ) ) );

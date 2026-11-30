@@ -148,7 +148,7 @@ float RayTracedShadow( float3 worldPosition, float3 lightPosition, float lightRa
 	ray.TMax = distance - 1.0;	// and off the light's own fixture
 
 	RayQuery < RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES > query;
-	query.TraceRayInline( t_RayTracedScene, RAY_FLAG_NONE, 0xFF, ray );
+	query.TraceRayInline( t_RayTracedScene, RAY_FLAG_NONE, 0x01, ray );	// RT_MASK_SHADOW: not the reflection-only instances
 	while( query.Proceed() )
 	{
 		// only noselfshadow casters are non-opaque: they shadow everything except their own entity

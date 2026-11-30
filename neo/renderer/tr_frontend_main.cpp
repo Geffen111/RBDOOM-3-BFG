@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -862,6 +863,13 @@ void R_RenderView( viewDef_t* parms )
 
 	// adds ambient surfaces and create any necessary interaction surfaces to add to the light lists
 	R_AddModels();
+
+	// fork: ray traced reflections trace against the world areas out of view as well
+	if( R_UseRTReflections() && !tr.viewDef->isSubview && tr.viewDef->renderWorld != NULL && tr.viewDef->renderWorld->areaModels.Num() > 0 )
+	{
+		tr.viewDef->rtAreaModels = tr.viewDef->renderWorld->areaModels.Ptr();
+		tr.viewDef->numRTAreaModels = tr.viewDef->renderWorld->areaModels.Num();
+	}
 
 	// build up the GUIs on world surfaces
 	R_AddInGameGuis( tr.viewDef->drawSurfs, tr.viewDef->numDrawSurfs );

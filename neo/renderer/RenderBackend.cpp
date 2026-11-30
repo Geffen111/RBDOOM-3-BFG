@@ -1253,8 +1253,10 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 		probeSize[3] = float( lightGrid.imageSingleProbeSize - lightGrid.imageBorderSize ) / lightGrid.imageSingleProbeSize;
 		renderProgManager.SetUniformValue( RENDERPARM_SCREENCORRECTIONFACTOR, probeSize.ToFloatPtr() ); // rpScreenCorrectionFactor
 
-		// specular cubemap blend weights
-		renderProgManager.SetUniformValue( RENDERPARM_LOCALLIGHTORIGIN, viewDef->radianceImageBlends.ToFloatPtr() );
+		// specular cubemap blend weights; w: the roughness below which ray traced reflections replace them
+		idVec4 radianceBlends = viewDef->radianceImageBlends;
+		radianceBlends.w = rtReflectionsFadeRoughness;
+		renderProgManager.SetUniformValue( RENDERPARM_LOCALLIGHTORIGIN, radianceBlends.ToFloatPtr() );
 
 		if( specUsage == TD_SPECULAR_PBR_RMAO || specUsage == TD_SPECULAR_PBR_RMAOD )
 		{
@@ -1331,8 +1333,10 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 		SetVertexParm( RENDERPARM_WOBBLESKY_Y, probeMaxs.ToFloatPtr() );
 		SetVertexParm( RENDERPARM_WOBBLESKY_Z, probeCenter.ToFloatPtr() );
 
-		// specular cubemap blend weights
-		renderProgManager.SetUniformValue( RENDERPARM_LOCALLIGHTORIGIN, viewDef->radianceImageBlends.ToFloatPtr() );
+		// specular cubemap blend weights; w: the roughness below which ray traced reflections replace them
+		idVec4 radianceBlends = viewDef->radianceImageBlends;
+		radianceBlends.w = rtReflectionsFadeRoughness;
+		renderProgManager.SetUniformValue( RENDERPARM_LOCALLIGHTORIGIN, radianceBlends.ToFloatPtr() );
 
 		if( specUsage == TD_SPECULAR_PBR_RMAO || specUsage == TD_SPECULAR_PBR_RMAOD )
 		{
@@ -2405,7 +2409,12 @@ void idRenderBackend::AmbientPass( const drawSurf_t* const* drawSurfs, int numDr
 	// fork: DLSS Ray Reconstruction guides, only for the view it resolves. Pixels no opaque
 	// interaction surface covers (sky, emissive-only and translucent surfaces) keep the values the
 	// integration guide recommends for sky: albedo 0.5, no specular, zero normal and roughness.
-	fillingRRGuides = fillGbuffer && R_UseDLSSRayReconstruction() && !viewDef->isSubview && !( viewDef->renderView.rdflags & RDF_IRRADIANCE );
+	// and for ray traced reflections, which trace from them with or without Ray Reconstruction
+	if( fillGbuffer )
+	{
+		rrGuidesWritten = false;
+	}
+	fillingRRGuides = fillGbuffer && ( R_UseDLSSRayReconstruction() || R_UseRTReflections() ) && !viewDef->isSubview && !( viewDef->renderView.rdflags & RDF_IRRADIANCE );
 	if( fillingRRGuides )
 	{
 		commandList->clearTextureFloat( globalImages->rrNormalRoughnessImage->GetTextureHandle(), nvrhi::AllSubresources, nvrhi::Color( 0.0f ) );
@@ -5386,6 +5395,98 @@ void idRenderBackend::DrawVolumetricFog( const viewDef_t* _viewDef )
 	renderLog.CloseBlock();
 }
 
+/*
+==================
+idRenderBackend::DrawRTReflections
+
+fork: ray traced reflections (RTReflectionsPass), traced from the Ray Reconstruction guides into
+the ray traced scene, the hits lit by this view's lights as the interaction passes light surfaces
+==================
+*/
+void idRenderBackend::DrawRTReflections( const viewDef_t* _viewDef )
+{
+	nvrhi::ITexture* colorTexture;
+	nvrhi::ITexture* depthTexture;
+	if( !rtReflectionsActive || rtReflectionsPass == nullptr || !MainViewTargets( _viewDef, &colorTexture, &depthTexture ) )
+	{
+		return;
+	}
+
+	OPTICK_GPU_EVENT( "Render_RTReflections" );
+	renderLog.OpenBlock( "Render_RTReflections", colorCyan );
+
+	if( rtReflectionsPass->Trace( commandList, _viewDef, rtScene, depthTexture, globalImages->rrNormalRoughnessImage->GetTextureHandle(),
+								  globalImages->rrSpecularAlbedoImage->GetTextureHandle(), colorTexture, uint32_t( tr.frameCount ) ) )
+	{
+		const float lightScale = r_lightScale.GetFloat();
+
+		for( const viewLight_t* vLight = _viewDef->viewLights; vLight != NULL; vLight = vLight->next )
+		{
+			const idMaterial* lightShader = vLight->lightShader;
+			if( lightShader->IsFogLight() || lightShader->IsBlendLight() )
+			{
+				continue;
+			}
+
+			RTReflectionLight light;
+			light.falloffImage = vLight->falloffImage ? ( nvrhi::ITexture* )vLight->falloffImage->GetTextureHandle() : nullptr;
+			if( light.falloffImage == nullptr )
+			{
+				continue;
+			}
+			light.origin = vLight->globalLightOrigin;
+			light.ambient = lightShader->IsAmbientLight();
+			light.shadow = vLight->shadowLOD > -1;
+
+			// one dispatch per light stage, like the interaction passes
+			const float* lightRegs = vLight->shaderRegisters;
+			for( int lightStageNum = 0; lightStageNum < lightShader->GetNumStages(); lightStageNum++ )
+			{
+				const shaderStage_t* lightStage = lightShader->GetStage( lightStageNum );
+				if( !lightRegs[ lightStage->conditionRegister ] || lightStage->texture.image == NULL )
+				{
+					continue;
+				}
+
+				light.color.Set(
+					lightScale * lightRegs[ lightStage->color.registers[0] ],
+					lightScale * lightRegs[ lightStage->color.registers[1] ],
+					lightScale * lightRegs[ lightStage->color.registers[2] ] );
+				if( light.color.x <= 0.0f && light.color.y <= 0.0f && light.color.z <= 0.0f )
+				{
+					continue;
+				}
+
+				light.projectionImage = ( nvrhi::ITexture* )lightStage->texture.image->GetTextureHandle();
+				if( light.projectionImage == nullptr )
+				{
+					continue;
+				}
+
+				for( int i = 0; i < 4; i++ )
+				{
+					light.projection[i] = vLight->lightProject[i];
+				}
+				if( lightStage->texture.hasMatrix )
+				{
+					float lightTextureMatrix[16];
+					RB_GetShaderTextureMatrix( lightRegs, &lightStage->texture, lightTextureMatrix );
+					RB_BakeTextureMatrixIntoTexgen( light.projection, lightTextureMatrix );
+				}
+
+				rtReflectionsPass->AddLight( commandList, light );
+			}
+		}
+
+		rtReflectionsPass->Composite( commandList, colorTexture );
+	}
+
+	// the compute passes replaced the command list's graphics state
+	currentPipeline = nullptr;
+
+	renderLog.CloseBlock();
+}
+
 void idRenderBackend::DrawMotionVectors()
 {
 	if( !viewDef->viewEntitys )
@@ -6665,6 +6766,10 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 	//-------------------------------------------------
 	// render static lighting and consider SSAO results
 	//-------------------------------------------------
+
+	// fork: ray traced reflections, traced after the lighting, take over the probe specular
+	rtReflectionsFadeRoughness = ( is3D && rrGuidesWritten && rtReflectionsPass != nullptr && R_UseRTReflections() ) ? R_RTReflectionsMaxRoughness() : 0.0f;
+
 	if( is3D )
 	{
 		//OPTICK_EVENT( "Render_AmbientPass" );
@@ -6677,11 +6782,16 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 	// ray traced shadows: build the scene first, so the shadow atlas can leave its casters out
 	//-------------------------------------------------
 	rtShadowsActive = false;
-	if( is3D && R_UseRayTracedShadows() && _viewDef->viewLights != NULL && !( _viewDef->renderView.rdflags & RDF_IRRADIANCE ) )
+	rtReflectionsActive = false;
+	const bool rtShadowsWanted = is3D && R_UseRayTracedShadows() && _viewDef->viewLights != NULL;
+	const bool rtReflectionsWanted = is3D && rrGuidesWritten && rtReflectionsPass != nullptr && R_UseRTReflections();
+	if( ( rtShadowsWanted || rtReflectionsWanted ) && !( _viewDef->renderView.rdflags & RDF_IRRADIANCE ) )
 	{
 		OPTICK_GPU_EVENT( "Build_RTShadowScene" );
 		renderLog.OpenBlock( "Build_RTShadowScene", colorYellow );
-		rtShadowsActive = rtScene->Update( commandList, _viewDef );
+		const bool built = rtScene->Update( commandList, _viewDef, rtReflectionsWanted );
+		rtShadowsActive = built && rtShadowsWanted;
+		rtReflectionsActive = built && rtReflectionsWanted && rtScene->HasHitTables();
 		renderLog.CloseBlock();
 
 		// the skinning dispatches replaced the command list's graphics state: make the next draw set it again
@@ -6738,8 +6848,10 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 		PrepareTranslucents( _viewDef );
 	}
 
-	// with the volumetric fog on, translucent surfaces draw after it and are fogged at their own depth
+	// with the volumetric fog on, translucent surfaces draw after it and are fogged at their own depth;
+	// with ray traced reflections they draw after those
 	const bool fogBeforeTranslucents = is3D && translucentDepth != nullptr && r_volumetricFog.GetBool() && r_volumetricFogTranslucents.GetBool();
+	const bool splitTranslucents = fogBeforeTranslucents || rtReflectionsActive;
 
 	float guiScreenOffset;
 	if( _viewDef->viewEntitys != NULL )
@@ -6758,10 +6870,18 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 		OPTICK_GPU_EVENT( "Render_GenericShaderPasses" );
 
 		renderLog.OpenMainBlock( MRB_DRAW_SHADER_PASSES );
-		shaderPassSortLimit = fogBeforeTranslucents ? float( SS_FAR ) : float( SS_POST_PROCESS );
+		shaderPassSortLimit = splitTranslucents ? float( SS_FAR ) : float( SS_POST_PROCESS );
 		processed = DrawShaderPasses( drawSurfs, numDrawSurfs, guiScreenOffset, stereoEye );
 		shaderPassSortLimit = SS_POST_PROCESS;
 		renderLog.CloseMainBlock();
+	}
+
+	//-------------------------------------------------
+	// fork: ray traced reflections on the lit opaque scene, emissive surfaces included
+	//-------------------------------------------------
+	if( rtReflectionsActive )
+	{
+		DrawRTReflections( _viewDef );
 	}
 
 	//-------------------------------------------------
@@ -6793,7 +6913,7 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 	//-------------------------------------------------
 	// fork: translucent surfaces, fogged at their own depth
 	//-------------------------------------------------
-	if( fogBeforeTranslucents && !r_skipShaderPasses.GetBool() && processed < numDrawSurfs )
+	if( splitTranslucents && !r_skipShaderPasses.GetBool() && processed < numDrawSurfs )
 	{
 		OPTICK_GPU_EVENT( "Render_TranslucentShaderPasses" );
 

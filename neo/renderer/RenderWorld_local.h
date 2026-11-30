@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014-2021 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -242,6 +243,7 @@ public:
 	idList<idRenderModel*, TAG_MODEL>	localModels;
 
 	idList<idRenderEntityLocal*, TAG_ENTITY>		entityDefs;
+	idList<const idRenderModel*, TAG_RENDER>		areaModels;		// fork: _area%i of each portal area, for ray traced reflections
 	idList<idRenderLightLocal*, TAG_LIGHT>			lightDefs;
 	idList<RenderEnvprobeLocal*, TAG_ENVPROBE>		envprobeDefs; // RB
 

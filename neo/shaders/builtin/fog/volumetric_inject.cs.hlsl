@@ -122,7 +122,7 @@ float RayTracedVisibility( float3 worldPosition )
 
 	// noselfshadow casters are non-opaque in the scene; in the air they shadow like any other
 	RayQuery < RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES > query;
-	query.TraceRayInline( t_RayTracedScene, RAY_FLAG_NONE, 0xFF, ray );
+	query.TraceRayInline( t_RayTracedScene, RAY_FLAG_NONE, 0x01, ray );	// RT_MASK_SHADOW: not the reflection-only instances
 	while( query.Proceed() )
 	{
 		query.CommitNonOpaqueTriangleHit();

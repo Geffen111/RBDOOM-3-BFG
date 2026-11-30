@@ -1374,6 +1374,7 @@ public:
 			SYSTEM_FIELD_DLSS_RR,			// fork: DLSS Ray Reconstruction
 			SYSTEM_FIELD_RT_SHADOWS,		// fork: ray traced shadows
 			SYSTEM_FIELD_RT_SHADOW_SOFTNESS,
+			SYSTEM_FIELD_RT_REFLECTIONS,	// fork: ray traced reflections
 			SYSTEM_FIELD_VOLUMETRIC_FOG,	// fork: lit volumetric fog
 			SYSTEM_FIELD_AMBIENT_DUST,		// fork: dust motes lit by the fog
 			SYSTEM_FIELD_SOFT_PARTICLES,	// fork: particles fade into geometry
@@ -1431,6 +1432,7 @@ public:
 		int originalDLSSMode;
 		int originalDLSSRR;
 		int originalRTShadows;
+		int originalRTReflections;
 		float originalRTShadowSoftness;
 		int originalVolumetricFog;
 		float originalVolumetricFogDensity;

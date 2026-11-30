@@ -208,6 +208,9 @@ void idRenderBackend::Init()
 	viewUpscaledToWindow = false;
 	rtScene = nullptr;
 	rtShadowsActive = false;
+	rtReflectionsActive = false;
+	rtReflectionsFadeRoughness = 0.0f;
+	rtReflectionsPass = nullptr;
 	volumetricFogPass = nullptr;
 	parallaxHeightPass = nullptr;
 	shaderPassSortLimit = SS_POST_PROCESS;
@@ -297,6 +300,12 @@ void idRenderBackend::Shutdown()
 	{
 		delete dlssPass;
 		dlssPass = nullptr;
+	}
+
+	if( rtReflectionsPass )
+	{
+		delete rtReflectionsPass;
+		rtReflectionsPass = nullptr;
 	}
 
 	if( rtScene )
@@ -2266,6 +2275,12 @@ void idRenderBackend::GL_StartFrame()
 	{
 		rtScene = new RayTracingScene();
 		rtScene->Init( deviceManager->GetDevice() );
+	}
+
+	if( !rtReflectionsPass && rtScene->IsSupported() )
+	{
+		rtReflectionsPass = new RTReflectionsPass();
+		rtReflectionsPass->Init( deviceManager->GetDevice(), &commonPasses, &bindingCache );
 	}
 
 	if( !volumetricFogPass )

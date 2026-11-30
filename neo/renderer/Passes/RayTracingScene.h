@@ -31,6 +31,7 @@ along with Doom 3 BFG Edition Source Code.  If not, see <http://www.gnu.org/lice
 
 class idRenderModel;
 class idMaterial;
+class idImage;
 struct viewDef_t;
 struct drawSurf_t;
 struct viewEntity_t;
@@ -52,8 +53,20 @@ GPU skinned meshes that cast shadows into this view's lights are skinned by a co
 each view from it.
 
 Alpha tested (perforated) and noselfshadow surfaces, CPU deformed models, and entities with
-skins on static models or per-view shadow suppression are left out; they keep casting into the
-shadow map atlas, and the interaction shader multiplies both shadows together.
+skins on static models or per-view shadow suppression are left out of the shadows; they keep
+casting into the shadow map atlas, and the interaction shader multiplies both shadows together.
+
+For ray traced reflections (Update with reflections set) the scene also holds what the shadows
+leave out but the eye sees: each static model gets a second BLAS of its drawn surfaces that cast
+no ray traced shadow (alpha tested ones as non-opaque geometry, tested against their texture in
+the shader), instanced with mask RT_MASK_REFLECTION_ONLY so shadow rays (mask RT_MASK_SHADOW)
+skip it; and every world area model is instanced, not only those in view, so reflections behind
+the camera are not empty. Every BLAS keeps one geometry per surface, and a hit shader finds the
+surface's vertices, indices and material through tables: GetGeometryTable (one RTGeometryGPU per
+geometry; an instance's InstanceContributionToHitGroupIndex is its BLAS's first entry, plus
+GeometryIndex), GetMaterialTable (RTMaterialGPU) and the bindless GetDescriptorTable of the
+textures and buffers they refer to (textures as Texture2D in space 1, buffers as
+ByteAddressBuffer in space 2, the same slots).
 
 ================================================================================================
 */
@@ -61,6 +74,51 @@ shadow map atlas, and the interaction shader multiplies both shadows together.
 // a surface whose shadow comes from the ray traced scene rather than the shadow map
 bool R_MaterialInRayTracingScene( const idMaterial* material, bool skinned );
 bool R_SurfaceInRayTracingScene( const drawSurf_t* surf );
+
+// instance masks: shadow rays trace RT_MASK_SHADOW, reflection rays everything
+static const uint32_t RT_MASK_SHADOW = 1;
+static const uint32_t RT_MASK_REFLECTION_ONLY = 2;
+
+// one per BLAS geometry; byte offsets into bindless ByteAddressBuffers. Vertices are idDrawVert
+// (32 bytes), indices 16 bit and relative to vertexOffset. Matches rt_tables.inc.hlsl.
+struct RTGeometryGPU
+{
+	uint32_t	vertexBuffer;		// bindless slot
+	uint32_t	vertexOffset;
+	uint32_t	indexBuffer;		// bindless slot
+	uint32_t	indexOffset;
+	uint32_t	material;			// into the material table
+	uint32_t	flags;				// RT_GEOMETRY_*
+	uint32_t	pad[2];
+};
+
+static const uint32_t RT_GEOMETRY_ALPHA_TESTED = 1;
+
+// what a hit shader can do of a Doom 3 material: its first diffuse stage, its alpha test, and its
+// first unlit additive or opaque ambient stage as emission. Matches rt_tables.inc.hlsl.
+struct RTMaterialGPU
+{
+	uint32_t	diffuseTexture;		// bindless slots
+	uint32_t	alphaTexture;
+	uint32_t	emissiveTexture;
+	uint32_t	flags;				// RT_MATERIAL_*
+	float		diffuseS[4];		// texture matrix rows: s = dot( float3( u, v, 1 ), S.xyw )
+	float		diffuseT[4];
+	float		diffuseColor[4];
+	float		alphaS[4];
+	float		alphaT[4];
+	float		emissiveS[4];
+	float		emissiveT[4];
+	float		emissiveColor[4];
+	float		alphaRef;
+	float		pad[3];
+};
+
+static const uint32_t RT_MATERIAL_DIFFUSE_YCOCG = 1;
+static const uint32_t RT_MATERIAL_ALPHA_TEST = 2;
+static const uint32_t RT_MATERIAL_EMISSIVE_YCOCG = 4;
+static const uint32_t RT_MATERIAL_EMISSIVE = 8;
+static const uint32_t RT_MATERIAL_TWO_SIDED = 16;
 
 class RayTracingScene
 {
@@ -82,8 +140,47 @@ public:
 	// drops every BLAS, e.g. at a level change when the models they were built from go away
 	void					Clear();
 
-	// builds the BLASes this view still needs and its TLAS; false if there is nothing to trace against
-	bool					Update( nvrhi::ICommandList* commandList, const viewDef_t* viewDef );
+	// builds the BLASes this view still needs and its TLAS; false if there is nothing to trace against.
+	// With reflections, also the reflection-only geometry and the world areas out of view, and the
+	// geometry and material tables for hit shading
+	bool					Update( nvrhi::ICommandList* commandList, const viewDef_t* viewDef, bool reflections = false );
+
+	// hit shading, valid after an Update with reflections
+	bool					HasHitTables() const
+	{
+		return hitTablesValid;
+	}
+	nvrhi::IBuffer*			GetGeometryTable() const
+	{
+		return geometryTable;
+	}
+	nvrhi::IBuffer*			GetMaterialTable() const
+	{
+		return materialTable;
+	}
+	nvrhi::IBindingLayout*	GetBindlessLayout() const
+	{
+		return bindlessLayout;
+	}
+	nvrhi::IDescriptorTable*	GetDescriptorTable() const
+	{
+		return descriptorTable;
+	}
+	int						GetNumMaterials() const
+	{
+		return int( materials.size() );
+	}
+	int						GetNumGeometries() const
+	{
+		return int( geometries.size() );
+	}
+
+	// the vertex cache buffers this view's skinned table entries point at; NVRHI does not track
+	// buffers read through the descriptor table, so a hit shading pass puts them in a readable state
+	const std::vector<nvrhi::IBuffer*>&	GetSkinnedHitBuffers() const
+	{
+		return skinnedHitBuffers;
+	}
 
 	nvrhi::rt::IAccelStruct*	GetTLAS() const
 	{
@@ -113,9 +210,13 @@ public:
 private:
 	struct ModelBLAS
 	{
-		nvrhi::rt::AccelStructHandle	blas;		// null when the model has no ray traced surfaces
-		nvrhi::BufferHandle				vertexBuffer;
-		nvrhi::BufferHandle				indexBuffer;
+		nvrhi::rt::AccelStructHandle	blas;		// shadow casters; null when the model has none
+		nvrhi::rt::AccelStructHandle	extraBlas;	// drawn surfaces that are not ray traced shadow casters
+		nvrhi::BufferHandle				vertexBuffer;	// idDrawVert of every surface in either BLAS
+		nvrhi::BufferHandle				indexBuffer;	// 16 bit, per surface
+		uint32_t						firstTableGeometry = 0;	// into the geometry table, for blas
+		uint32_t						firstExtraTableGeometry = 0;	// and for extraBlas
+		bool							hasExtra = false;		// built with the reflection geometry
 
 		// identifies the geometry the BLAS was built from, in case a freed model's address is reused
 		int								numSurfaces = 0;
@@ -123,11 +224,43 @@ private:
 		int								numIndexes = 0;
 	};
 
-	const ModelBLAS*		GetBLAS( nvrhi::ICommandList* commandList, const idRenderModel* model );
-	void					BuildBLAS( nvrhi::ICommandList* commandList, const idRenderModel* model, ModelBLAS& entry );
+	const ModelBLAS*		GetBLAS( nvrhi::ICommandList* commandList, const idRenderModel* model, bool reflections );
+	void					BuildBLAS( nvrhi::ICommandList* commandList, const idRenderModel* model, ModelBLAS& entry, bool reflections );
+	void					AddModelInstances( const ModelBLAS* entry, const float* modelMatrix, uint32_t entityId, bool reflections, uint32_t shadowMask );
+
+	// hit shading tables
+	bool					InitBindless();
+	uint32_t				GetTextureSlot( idImage* image );
+	uint32_t				GetBufferSlot( nvrhi::IBuffer* buffer );
+	uint32_t				GetMaterialIndex( const idMaterial* material );
+	void					WriteDescriptor( uint32_t slot, const nvrhi::BindingSetItem& item );
+	void					UploadHitTables( nvrhi::ICommandList* commandList );
+
+	nvrhi::BindingLayoutHandle				bindlessLayout;
+	nvrhi::DescriptorTableHandle			descriptorTable;
+	uint32_t								descriptorCapacity = 0;
+	uint32_t								nextSlot = 0;
+	struct TextureSlot
+	{
+		uint32_t		slot;
+		nvrhi::ITexture*	texture;	// what the slot holds; rewritten if the image reloads
+	};
+	std::unordered_map<idImage*, TextureSlot>				textureSlots;
+	std::unordered_map<nvrhi::IBuffer*, uint32_t>			bufferSlots;
+	std::unordered_map<const idMaterial*, uint32_t>			materialIndex;
+	std::vector<RTMaterialGPU>								materials;
+	std::vector<RTGeometryGPU>								geometries;			// static models, then this view's skinned surfaces
+	size_t													numStaticGeometries = 0;
+	nvrhi::BufferHandle										geometryTable;
+	nvrhi::BufferHandle										materialTable;
+	size_t													uploadedMaterials = 0;
+	bool													bindlessFailed = false;
+	bool													hitTablesValid = false;
+	bool													reflectionScene = false;	// this Update included the reflection geometry
+	std::vector<nvrhi::IBuffer*>							skinnedHitBuffers;
 
 	// skinned meshes: skins this view's skinned shadow casters and adds their instances
-	void					AddSkinnedInstances( nvrhi::ICommandList* commandList, const viewDef_t* viewDef );
+	void					AddSkinnedInstances( nvrhi::ICommandList* commandList, const viewDef_t* viewDef, bool reflections );
 	bool					InitSkinning();
 
 	struct SkinnedBLAS

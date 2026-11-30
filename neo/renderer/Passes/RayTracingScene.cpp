@@ -30,6 +30,8 @@ along with Doom 3 BFG Edition Source Code.  If not, see <http://www.gnu.org/lice
 
 #include <algorithm>
 
+void RB_GetShaderTextureMatrix( const float* shaderRegisters, const textureStage_t* texture, float matrix[16] );
+
 bool R_MaterialInRayTracingScene( const idMaterial* material, bool skinned )
 {
 	if( material == NULL || !material->SurfaceCastsShadow() )
@@ -109,6 +111,21 @@ void RayTracingScene::Clear()
 	skinnedBLAS.clear();
 	skinningSets.clear();
 	numSkinned = 0;
+
+	// the hit shading tables refer to this level's models, materials and images
+	textureSlots.clear();
+	bufferSlots.clear();
+	materialIndex.clear();
+	materials.clear();
+	geometries.clear();
+	numStaticGeometries = 0;
+	uploadedMaterials = 0;
+	hitTablesValid = false;
+	if( descriptorTable )
+	{
+		nextSlot = 0;
+		GetTextureSlot( globalImages->whiteImage );
+	}
 }
 
 bool RayTracingScene::InitSkinning()
@@ -155,9 +172,10 @@ bool RayTracingScene::InitSkinning()
 	return true;
 }
 
-void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, const viewDef_t* viewDef )
+void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, const viewDef_t* viewDef, bool reflections )
 {
 	numSkinned = 0;
+	skinnedHitBuffers.clear();
 	skinnedSeen = skinnedRejectedEntity = skinnedRejectedMaterial = 0;
 	skinnedKept = skinnedRefit = skinnedBuilt = 0;
 	if( !InitSkinning() )
@@ -227,10 +245,15 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 		return;
 	}
 
-	// group each entity's surfaces together, they share one BLAS
+	// group each entity's surfaces together, they share one BLAS; in a fixed order within it, so a
+	// kept BLAS's geometry indices still match the surfaces' hit table entries
 	std::stable_sort( surfs.Ptr(), surfs.Ptr() + surfs.Num(), []( const SkinnedSurf & a, const SkinnedSurf & b )
 	{
-		return a.surf->space < b.surf->space;
+		if( a.surf->space != b.surf->space )
+		{
+			return a.surf->space < b.surf->space;
+		}
+		return a.surf->ambientCache < b.surf->ambientCache;
 	} );
 
 	if( !skinnedPositions || skinnedPositionsSize < totalBytes )
@@ -486,6 +509,36 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 			}
 		}
 
+		// hit shading: the surfaces' vertices and indices as the vertex cache holds them (the BLAS
+		// was built from skinned positions, but texture coordinates and normals are the mesh's own)
+		uint32_t firstGeometry = 0;
+		if( reflections )
+		{
+			firstGeometry = uint32_t( geometries.size() );
+			for( int i = g.first; i < g.last; i++ )
+			{
+				if( surfGroup[ i ] != gi )
+				{
+					continue;
+				}
+				const drawSurf_t* surf = surfs[ i ].surf;
+				idVertexBuffer vertexBuffer;
+				idIndexBuffer indexBuffer;
+				RTGeometryGPU geo = {};
+				if( vertexCache.GetVertexBuffer( surf->ambientCache, &vertexBuffer ) && vertexCache.GetIndexBuffer( surf->indexCache, &indexBuffer ) )
+				{
+					geo.vertexBuffer = GetBufferSlot( vertexBuffer.GetAPIObject() );
+					geo.vertexOffset = uint32_t( vertexBuffer.GetOffset() );
+					geo.indexBuffer = GetBufferSlot( indexBuffer.GetAPIObject() );
+					geo.indexOffset = uint32_t( indexBuffer.GetOffset() );
+					skinnedHitBuffers.push_back( vertexBuffer.GetAPIObject() );
+					skinnedHitBuffers.push_back( indexBuffer.GetAPIObject() );
+				}
+				geo.material = GetMaterialIndex( surf->material );
+				geometries.push_back( geo );
+			}
+		}
+
 		const viewEntity_t* space = surfs[ g.first ].surf->space;
 		nvrhi::rt::InstanceDesc instance;
 		const float* m = space->modelMatrix;
@@ -497,7 +550,8 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 			instance.transform[ r * 4 + 3 ] = m[ 3 * 4 + r ];
 		}
 		instance.instanceID = GetEntityId( space );
-		instance.instanceMask = 1;
+		instance.instanceMask = RT_MASK_SHADOW;
+		instance.instanceContributionToHitGroupIndex = firstGeometry;
 		instance.flags = nvrhi::rt::InstanceFlags::TriangleCullDisable;
 		if( g.noSelfShadow )
 		{
@@ -523,36 +577,61 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 	}
 }
 
-void RayTracingScene::BuildBLAS( nvrhi::ICommandList* commandList, const idRenderModel* model, ModelBLAS& entry )
+// fork: a static surface the reflections see although the ray traced shadows leave it out: drawn,
+// opaque or alpha tested (translucent surfaces such as glass are left out)
+static bool R_MaterialInReflections( const idMaterial* material )
 {
-	idList<idVec3> positions;
-	idList<uint32> indexes;
+	if( material == NULL || !material->IsDrawn() || material->IsPortalSky() || material->GetSort() == SS_SUBVIEW )
+	{
+		return false;
+	}
+	return material->Coverage() == MC_OPAQUE || material->Coverage() == MC_PERFORATED;
+}
+
+void RayTracingScene::BuildBLAS( nvrhi::ICommandList* commandList, const idRenderModel* model, ModelBLAS& entry, bool reflections )
+{
+	// surfaces of either BLAS, with their vertices as they are (idDrawVert) and their 16 bit
+	// indices relative to their own first vertex, one BLAS geometry each
+	struct SurfaceRange
+	{
+		const modelSurface_t*	surf;
+		bool					shadow;
+		size_t					vertexOffset;	// bytes
+		size_t					indexOffset;
+	};
+	idList<SurfaceRange> ranges;
+	size_t vertexBytes = 0;
+	size_t indexBytes = 0;
 
 	for( int s = 0; s < model->NumSurfaces(); s++ )
 	{
 		const modelSurface_t* surf = model->Surface( s );
 		const srfTriangles_t* tri = surf->geometry;
-		if( tri == NULL || tri->verts == NULL || tri->indexes == NULL || tri->numIndexes == 0 || !R_MaterialInRayTracingScene( surf->shader, false ) )
+		if( tri == NULL || tri->verts == NULL || tri->indexes == NULL || tri->numIndexes == 0 )
 		{
 			continue;
 		}
 
-		const uint32 base = positions.Num();
-		positions.AssureSize( base + tri->numVerts );
-		for( int v = 0; v < tri->numVerts; v++ )
+		const bool shadow = R_MaterialInRayTracingScene( surf->shader, false );
+		const bool extra = !shadow && reflections && R_MaterialInReflections( surf->shader );
+		if( !shadow && !extra )
 		{
-			positions[ base + v ] = tri->verts[ v ].xyz;
+			continue;
 		}
 
-		const int firstIndex = indexes.Num();
-		indexes.AssureSize( firstIndex + tri->numIndexes );
-		for( int i = 0; i < tri->numIndexes; i++ )
-		{
-			indexes[ firstIndex + i ] = base + tri->indexes[ i ];
-		}
+		SurfaceRange range;
+		range.surf = surf;
+		range.shadow = shadow;
+		range.vertexOffset = vertexBytes;
+		range.indexOffset = indexBytes;
+		ranges.Append( range );
+
+		vertexBytes += tri->numVerts * sizeof( idDrawVert );
+		indexBytes += ALIGN( tri->numIndexes * sizeof( triIndex_t ), 4 );
 	}
 
-	if( indexes.Num() == 0 )
+	entry.hasExtra = reflections;
+	if( ranges.Num() == 0 )
 	{
 		return;
 	}
@@ -560,51 +639,130 @@ void RayTracingScene::BuildBLAS( nvrhi::ICommandList* commandList, const idRende
 	const idStr name = model->Name();
 
 	nvrhi::BufferDesc vertexDesc;
-	vertexDesc.byteSize = positions.Num() * sizeof( idVec3 );
+	vertexDesc.byteSize = vertexBytes;
 	vertexDesc.debugName = ( "RT vertices " + name ).c_str();
 	vertexDesc.isAccelStructBuildInput = true;
+	vertexDesc.canHaveRawViews = true;
 	vertexDesc.initialState = nvrhi::ResourceStates::CopyDest;
-	vertexDesc.keepInitialState = true;
+	vertexDesc.keepInitialState = true;		// tracked from CopyDest; made permanently readable once built, below
 	entry.vertexBuffer = device->createBuffer( vertexDesc );
 
 	nvrhi::BufferDesc indexDesc = vertexDesc;
-	indexDesc.byteSize = indexes.Num() * sizeof( uint32 );
+	indexDesc.byteSize = indexBytes;
 	indexDesc.debugName = ( "RT indices " + name ).c_str();
 	entry.indexBuffer = device->createBuffer( indexDesc );
 
-	commandList->writeBuffer( entry.vertexBuffer, positions.Ptr(), vertexDesc.byteSize );
-	commandList->writeBuffer( entry.indexBuffer, indexes.Ptr(), indexDesc.byteSize );
-
-	nvrhi::rt::GeometryDesc geometry;
-	geometry.geometryType = nvrhi::rt::GeometryType::Triangles;
-	geometry.flags = nvrhi::rt::GeometryFlags::Opaque;
-	auto& triangles = geometry.geometryData.triangles;
-	triangles.vertexBuffer = entry.vertexBuffer;
-	triangles.vertexFormat = nvrhi::Format::RGB32_FLOAT;
-	triangles.vertexStride = sizeof( idVec3 );
-	triangles.vertexCount = positions.Num();
-	triangles.indexBuffer = entry.indexBuffer;
-	triangles.indexFormat = nvrhi::Format::R32_UINT;
-	triangles.indexCount = indexes.Num();
-
-	nvrhi::rt::AccelStructDesc blasDesc;
-	blasDesc.isTopLevel = false;
-	blasDesc.bottomLevelGeometries = { geometry };
-	blasDesc.buildFlags = nvrhi::rt::AccelStructBuildFlags::PreferFastTrace;
-	blasDesc.debugName = ( "BLAS " + name ).c_str();
-
-	entry.blas = device->createAccelStruct( blasDesc );
-	if( !entry.blas )
+	if( !entry.vertexBuffer || !entry.indexBuffer )
 	{
-		common->Warning( "RT shadows: could not create a BLAS for %s", name.c_str() );
+		common->Warning( "RT: could not create the geometry buffers for %s", name.c_str() );
 		return;
 	}
 
-	commandList->buildBottomLevelAccelStruct( entry.blas, blasDesc.bottomLevelGeometries.data(), blasDesc.bottomLevelGeometries.size(), blasDesc.buildFlags );
-	blasTriangles += indexes.Num() / 3;
+	idList<byte> vertexData;
+	idList<byte> indexData;
+	vertexData.SetNum( int( vertexBytes ) );
+	indexData.SetNum( int( indexBytes ) );
+	memset( indexData.Ptr(), 0, indexBytes );
+	for( const SurfaceRange& r : ranges )
+	{
+		const srfTriangles_t* tri = r.surf->geometry;
+		memcpy( vertexData.Ptr() + r.vertexOffset, tri->verts, tri->numVerts * sizeof( idDrawVert ) );
+		memcpy( indexData.Ptr() + r.indexOffset, tri->indexes, tri->numIndexes * sizeof( triIndex_t ) );
+	}
+	commandList->writeBuffer( entry.vertexBuffer, vertexData.Ptr(), vertexBytes );
+	commandList->writeBuffer( entry.indexBuffer, indexData.Ptr(), indexBytes );
+
+	const bool tables = reflections && InitBindless();
+	const uint32_t vertexSlot = tables ? GetBufferSlot( entry.vertexBuffer ) : 0;
+	const uint32_t indexSlot = tables ? GetBufferSlot( entry.indexBuffer ) : 0;
+
+	// the shadow BLAS first, then the extra one; each one's table entries are contiguous
+	for( int pass = 0; pass < 2; pass++ )
+	{
+		const bool shadowPass = ( pass == 0 );
+		std::vector<nvrhi::rt::GeometryDesc> geometryDescs;
+		const uint32_t firstGeometry = uint32_t( geometries.size() );
+		int numTriangles = 0;
+
+		for( const SurfaceRange& r : ranges )
+		{
+			if( r.shadow != shadowPass )
+			{
+				continue;
+			}
+			const srfTriangles_t* tri = r.surf->geometry;
+			const bool perforated = r.surf->shader->Coverage() == MC_PERFORATED;
+
+			nvrhi::rt::GeometryDesc geometry;
+			geometry.geometryType = nvrhi::rt::GeometryType::Triangles;
+			geometry.flags = perforated ? nvrhi::rt::GeometryFlags::None : nvrhi::rt::GeometryFlags::Opaque;
+			auto& triangles = geometry.geometryData.triangles;
+			triangles.vertexBuffer = entry.vertexBuffer;
+			triangles.vertexOffset = r.vertexOffset;
+			triangles.vertexFormat = nvrhi::Format::RGB32_FLOAT;
+			triangles.vertexStride = sizeof( idDrawVert );
+			triangles.vertexCount = tri->numVerts;
+			triangles.indexBuffer = entry.indexBuffer;
+			triangles.indexOffset = r.indexOffset;
+			triangles.indexFormat = ( sizeof( triIndex_t ) == 2 ) ? nvrhi::Format::R16_UINT : nvrhi::Format::R32_UINT;
+			triangles.indexCount = tri->numIndexes;
+			geometryDescs.push_back( geometry );
+			numTriangles += tri->numIndexes / 3;
+
+			if( tables )
+			{
+				RTGeometryGPU g = {};
+				g.vertexBuffer = vertexSlot;
+				g.vertexOffset = uint32_t( r.vertexOffset );
+				g.indexBuffer = indexSlot;
+				g.indexOffset = uint32_t( r.indexOffset );
+				g.material = GetMaterialIndex( r.surf->shader );
+				g.flags = perforated ? RT_GEOMETRY_ALPHA_TESTED : 0;
+				geometries.push_back( g );
+			}
+		}
+
+		if( geometryDescs.empty() )
+		{
+			continue;
+		}
+
+		nvrhi::rt::AccelStructDesc blasDesc;
+		blasDesc.isTopLevel = false;
+		blasDesc.bottomLevelGeometries = geometryDescs;
+		blasDesc.buildFlags = nvrhi::rt::AccelStructBuildFlags::PreferFastTrace;
+		blasDesc.debugName = ( ( shadowPass ? "BLAS " : "BLAS extra " ) + name ).c_str();
+
+		nvrhi::rt::AccelStructHandle blas = device->createAccelStruct( blasDesc );
+		if( !blas )
+		{
+			common->Warning( "RT: could not create a BLAS for %s", name.c_str() );
+			continue;
+		}
+
+		commandList->buildBottomLevelAccelStruct( blas, geometryDescs.data(), geometryDescs.size(), blasDesc.buildFlags );
+		blasTriangles += numTriangles;
+
+		if( shadowPass )
+		{
+			entry.blas = blas;
+			entry.firstTableGeometry = firstGeometry;
+		}
+		else
+		{
+			entry.extraBlas = blas;
+			entry.firstExtraTableGeometry = firstGeometry;
+		}
+	}
+
+	numStaticGeometries = geometries.size();
+
+	// bindless hit shaders read them without NVRHI tracking their state
+	commandList->setPermanentBufferState( entry.vertexBuffer, nvrhi::ResourceStates::ShaderResource );
+	commandList->setPermanentBufferState( entry.indexBuffer, nvrhi::ResourceStates::ShaderResource );
 }
 
-const RayTracingScene::ModelBLAS* RayTracingScene::GetBLAS( nvrhi::ICommandList* commandList, const idRenderModel* model )
+const RayTracingScene::ModelBLAS* RayTracingScene::GetBLAS( nvrhi::ICommandList* commandList, const idRenderModel* model, bool reflections )
 {
 	const modelSurface_t* first = model->NumSurfaces() > 0 ? model->Surface( 0 ) : NULL;
 	const void* firstGeometry = first ? first->geometry : NULL;
@@ -619,7 +777,9 @@ const RayTracingScene::ModelBLAS* RayTracingScene::GetBLAS( nvrhi::ICommandList*
 	if( it != blasCache.end() )
 	{
 		const ModelBLAS& cached = it->second;
-		if( cached.numSurfaces == model->NumSurfaces() && cached.firstGeometry == firstGeometry && cached.numIndexes == numIndexes )
+		// a model built for the shadows alone is built again with its reflection geometry
+		if( cached.numSurfaces == model->NumSurfaces() && cached.firstGeometry == firstGeometry && cached.numIndexes == numIndexes &&
+				( cached.hasExtra || !reflections ) )
 		{
 			return &cached;
 		}
@@ -630,8 +790,41 @@ const RayTracingScene::ModelBLAS* RayTracingScene::GetBLAS( nvrhi::ICommandList*
 	entry.numSurfaces = model->NumSurfaces();
 	entry.firstGeometry = firstGeometry;
 	entry.numIndexes = numIndexes;
-	BuildBLAS( commandList, model, entry );
+	BuildBLAS( commandList, model, entry, reflections );
 	return &entry;
+}
+
+void RayTracingScene::AddModelInstances( const ModelBLAS* entry, const float* m, uint32_t entityId, bool reflections, uint32_t shadowMask )
+{
+	nvrhi::rt::InstanceDesc instance;
+
+	// idRenderEntity model matrices are column major: world = sum( local[c] * m[c * 4 + r] ) + m[12 + r]
+	for( int r = 0; r < 3; r++ )
+	{
+		instance.transform[ r * 4 + 0 ] = m[ 0 * 4 + r ];
+		instance.transform[ r * 4 + 1 ] = m[ 1 * 4 + r ];
+		instance.transform[ r * 4 + 2 ] = m[ 2 * 4 + r ];
+		instance.transform[ r * 4 + 3 ] = m[ 3 * 4 + r ];
+	}
+	instance.instanceID = entityId;
+	// shadow rays hit both sides: Doom 3 shadows come from either face of closed geometry
+	instance.flags = nvrhi::rt::InstanceFlags::TriangleCullDisable;
+
+	if( entry->blas )
+	{
+		instance.instanceMask = shadowMask;
+		instance.instanceContributionToHitGroupIndex = reflections ? entry->firstTableGeometry : 0;
+		instance.bottomLevelAS = entry->blas;
+		instances.push_back( instance );
+	}
+
+	if( reflections && entry->extraBlas )
+	{
+		instance.instanceMask = RT_MASK_REFLECTION_ONLY;
+		instance.instanceContributionToHitGroupIndex = entry->firstExtraTableGeometry;
+		instance.bottomLevelAS = entry->extraBlas;
+		instances.push_back( instance );
+	}
 }
 
 uint32_t RayTracingScene::GetEntityId( const viewEntity_t* space ) const
@@ -640,15 +833,319 @@ uint32_t RayTracingScene::GetEntityId( const viewEntity_t* space ) const
 	return it != entityIds.end() ? it->second : 0;
 }
 
-bool RayTracingScene::Update( nvrhi::ICommandList* commandList, const viewDef_t* viewDef )
+/*
+================================================================================================
+
+Hit shading tables
+
+================================================================================================
+*/
+
+static const uint32_t RT_DESCRIPTOR_START_CAPACITY = 4096;
+
+bool RayTracingScene::InitBindless()
+{
+	if( descriptorTable )
+	{
+		return true;
+	}
+	if( bindlessFailed )
+	{
+		return false;
+	}
+
+	nvrhi::BindlessLayoutDesc desc;
+	desc.visibility = nvrhi::ShaderType::All;
+	desc.firstSlot = 0;
+	desc.maxCapacity = 1 << 16;
+	desc.registerSpaces =
+	{
+		nvrhi::BindingLayoutItem::Texture_SRV( 1 ),		// Texture2D t_Bindless[] : register( t0, space1 )
+		nvrhi::BindingLayoutItem::RawBuffer_SRV( 2 )	// ByteAddressBuffer b_Bindless[] : register( t0, space2 )
+	};
+	bindlessLayout = device->createBindlessLayout( desc );
+	if( bindlessLayout )
+	{
+		descriptorTable = device->createDescriptorTable( bindlessLayout );
+	}
+	if( !descriptorTable )
+	{
+		bindlessFailed = true;
+		common->Warning( "RT: could not create the bindless descriptor table" );
+		return false;
+	}
+
+	descriptorCapacity = RT_DESCRIPTOR_START_CAPACITY;
+	device->resizeDescriptorTable( descriptorTable, descriptorCapacity, false );
+	nextSlot = 0;
+
+	// slot 0: white, for materials without a usable texture
+	GetTextureSlot( globalImages->whiteImage );
+	return true;
+}
+
+void RayTracingScene::WriteDescriptor( uint32_t slot, const nvrhi::BindingSetItem& item )
+{
+	if( slot >= descriptorCapacity )
+	{
+		while( descriptorCapacity <= slot )
+		{
+			descriptorCapacity *= 2;
+		}
+		device->resizeDescriptorTable( descriptorTable, descriptorCapacity, true );
+	}
+	device->writeDescriptorTable( descriptorTable, item );
+}
+
+uint32_t RayTracingScene::GetTextureSlot( idImage* image )
+{
+	if( image == NULL )
+	{
+		return 0;
+	}
+
+	auto it = textureSlots.find( image );
+	if( it != textureSlots.end() )
+	{
+		return it->second.slot;
+	}
+
+	nvrhi::ITexture* texture = ( nvrhi::ITexture* )image->GetTextureID();
+	if( texture == nullptr || texture->getDesc().dimension != nvrhi::TextureDimension::Texture2D )
+	{
+		// not loaded (yet), a cube map or a render target: white, and asked again next time
+		return 0;
+	}
+
+	TextureSlot ts;
+	ts.slot = nextSlot++;
+	ts.texture = texture;
+	textureSlots[ image ] = ts;
+	WriteDescriptor( ts.slot, nvrhi::BindingSetItem::Texture_SRV( ts.slot, texture ) );
+	return ts.slot;
+}
+
+uint32_t RayTracingScene::GetBufferSlot( nvrhi::IBuffer* buffer )
+{
+	auto it = bufferSlots.find( buffer );
+	if( it != bufferSlots.end() )
+	{
+		return it->second;
+	}
+
+	const uint32_t slot = nextSlot++;
+	bufferSlots[ buffer ] = slot;
+	WriteDescriptor( slot, nvrhi::BindingSetItem::RawBuffer_SRV( slot, buffer ) );
+	return slot;
+}
+
+// a stage's texture matrix rows, s = S.x * u + S.y * v + S.w, as RB_GetShaderTextureMatrix builds it
+static void R_RTStageMatrix( const float* regs, const textureStage_t& texture, float S[4], float T[4] )
+{
+	if( !texture.hasMatrix )
+	{
+		S[0] = 1.0f; S[1] = 0.0f; S[2] = 0.0f; S[3] = 0.0f;
+		T[0] = 0.0f; T[1] = 1.0f; T[2] = 0.0f; T[3] = 0.0f;
+		return;
+	}
+	float m[16];
+	RB_GetShaderTextureMatrix( regs, &texture, m );
+	S[0] = m[0]; S[1] = m[4]; S[2] = 0.0f; S[3] = m[12];
+	T[0] = m[1]; T[1] = m[5]; T[2] = 0.0f; T[3] = m[13];
+}
+
+uint32_t RayTracingScene::GetMaterialIndex( const idMaterial* material )
+{
+	auto it = materialIndex.find( material );
+	if( it != materialIndex.end() )
+	{
+		return it->second;
+	}
+
+	RTMaterialGPU m = {};
+	R_RTStageMatrix( NULL, textureStage_t(), m.diffuseS, m.diffuseT );
+	R_RTStageMatrix( NULL, textureStage_t(), m.alphaS, m.alphaT );
+	R_RTStageMatrix( NULL, textureStage_t(), m.emissiveS, m.emissiveT );
+	m.diffuseColor[0] = m.diffuseColor[1] = m.diffuseColor[2] = 0.5f;
+	m.diffuseColor[3] = 1.0f;
+
+	if( material != NULL )
+	{
+		// the registers as an entity with the default shader parms would have them at time 0
+		idList<float> registers;
+		const float* regs = material->ConstantRegisters();
+		if( regs == NULL && material->GetNumRegisters() > 0 )
+		{
+			float entityParms[ MAX_ENTITY_SHADER_PARMS ] = {};
+			float globalParms[ MAX_GLOBAL_SHADER_PARMS ] = {};
+			entityParms[0] = entityParms[1] = entityParms[2] = entityParms[3] = 1.0f;
+			registers.SetNum( material->GetNumRegisters() );
+			material->EvaluateRegisters( registers.Ptr(), entityParms, globalParms, 0.0f, NULL );
+			regs = registers.Ptr();
+		}
+
+		bool haveDiffuse = false;
+		bool haveEmissive = false;
+		for( int i = 0; regs != NULL && i < material->GetNumStages(); i++ )
+		{
+			const shaderStage_t* stage = material->GetStage( i );
+			idImage* image = stage->texture.image;
+			if( !regs[ stage->conditionRegister ] || image == NULL || stage->texture.cinematic != NULL || stage->newStage != NULL ||
+					stage->texture.texgen != TG_EXPLICIT )
+			{
+				continue;
+			}
+
+			const float r = regs[ stage->color.registers[0] ];
+			const float g = regs[ stage->color.registers[1] ];
+			const float b = regs[ stage->color.registers[2] ];
+			const float a = regs[ stage->color.registers[3] ];
+			const bool ycocg = image->GetOpts().colorFormat == CFM_YCOCG_DXT5;
+
+			if( stage->hasAlphaTest && !( m.flags & RT_MATERIAL_ALPHA_TEST ) )
+			{
+				m.flags |= RT_MATERIAL_ALPHA_TEST;
+				m.alphaTexture = GetTextureSlot( image );
+				m.alphaRef = regs[ stage->alphaTestRegister ];
+				R_RTStageMatrix( regs, stage->texture, m.alphaS, m.alphaT );
+			}
+
+			if( stage->lighting == SL_DIFFUSE && !haveDiffuse )
+			{
+				haveDiffuse = true;
+				m.diffuseTexture = GetTextureSlot( image );
+				m.diffuseColor[0] = r;
+				m.diffuseColor[1] = g;
+				m.diffuseColor[2] = b;
+				m.diffuseColor[3] = a;
+				if( ycocg )
+				{
+					m.flags |= RT_MATERIAL_DIFFUSE_YCOCG;
+				}
+				R_RTStageMatrix( regs, stage->texture, m.diffuseS, m.diffuseT );
+			}
+			else if( stage->lighting == SL_AMBIENT && !haveEmissive )
+			{
+				// light given off: additive stages (lamps, screens, glows) and opaque unlit ones
+				const uint64 blend = stage->drawStateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+				const bool additive = blend == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) || blend == ( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE );
+				const bool opaque = blend == 0 || blend == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO );
+				if( ( additive || opaque ) && ( r > 0.0f || g > 0.0f || b > 0.0f ) )
+				{
+					haveEmissive = true;
+					m.flags |= RT_MATERIAL_EMISSIVE;
+					m.emissiveTexture = GetTextureSlot( image );
+					m.emissiveColor[0] = r;
+					m.emissiveColor[1] = g;
+					m.emissiveColor[2] = b;
+					m.emissiveColor[3] = a;
+					if( ycocg )
+					{
+						m.flags |= RT_MATERIAL_EMISSIVE_YCOCG;
+					}
+					R_RTStageMatrix( regs, stage->texture, m.emissiveS, m.emissiveT );
+				}
+			}
+		}
+
+		// unlit surfaces with no diffuse stage show only what they give off
+		if( !haveDiffuse && haveEmissive )
+		{
+			m.diffuseColor[0] = m.diffuseColor[1] = m.diffuseColor[2] = 0.0f;
+		}
+
+		if( material->GetCullType() == CT_TWO_SIDED )
+		{
+			m.flags |= RT_MATERIAL_TWO_SIDED;
+		}
+	}
+
+	const uint32_t index = uint32_t( materials.size() );
+	materials.push_back( m );
+	materialIndex[ material ] = index;
+	return index;
+}
+
+void RayTracingScene::UploadHitTables( nvrhi::ICommandList* commandList )
+{
+	hitTablesValid = false;
+	if( !descriptorTable || geometries.empty() || materials.empty() )
+	{
+		return;
+	}
+
+	// images reloaded since their slot was written (vid_restart, reloadImages) get their new texture
+	for( auto& it : textureSlots )
+	{
+		nvrhi::ITexture* texture = ( nvrhi::ITexture* )it.first->GetTextureID();
+		if( texture != it.second.texture )
+		{
+			if( texture == nullptr || texture->getDesc().dimension != nvrhi::TextureDimension::Texture2D )
+			{
+				texture = ( nvrhi::ITexture* )globalImages->whiteImage->GetTextureID();
+			}
+			it.second.texture = texture;
+			WriteDescriptor( it.second.slot, nvrhi::BindingSetItem::Texture_SRV( it.second.slot, texture ) );
+		}
+	}
+
+	const size_t geometryBytes = geometries.size() * sizeof( RTGeometryGPU );
+	if( !geometryTable || geometryTable->getDesc().byteSize < geometryBytes )
+	{
+		nvrhi::BufferDesc desc;
+		desc.byteSize = ALIGN( geometryBytes + geometryBytes / 2, 65536 );
+		desc.structStride = sizeof( RTGeometryGPU );
+		desc.debugName = "RT geometry table";
+		desc.initialState = nvrhi::ResourceStates::ShaderResource;
+		desc.keepInitialState = true;
+		geometryTable = device->createBuffer( desc );
+	}
+
+	const size_t materialBytes = materials.size() * sizeof( RTMaterialGPU );
+	if( !materialTable || materialTable->getDesc().byteSize < materialBytes )
+	{
+		nvrhi::BufferDesc desc;
+		desc.byteSize = ALIGN( materialBytes + materialBytes / 2, 65536 );
+		desc.structStride = sizeof( RTMaterialGPU );
+		desc.debugName = "RT material table";
+		desc.initialState = nvrhi::ResourceStates::ShaderResource;
+		desc.keepInitialState = true;
+		materialTable = device->createBuffer( desc );
+		uploadedMaterials = 0;
+	}
+
+	if( !geometryTable || !materialTable )
+	{
+		return;
+	}
+
+	// the static part only changes when a model is built, but the skinned part every view
+	commandList->writeBuffer( geometryTable, geometries.data(), geometryBytes );
+	if( uploadedMaterials != materials.size() )
+	{
+		commandList->writeBuffer( materialTable, materials.data(), materialBytes );
+		uploadedMaterials = materials.size();
+	}
+
+	hitTablesValid = true;
+}
+
+bool RayTracingScene::Update( nvrhi::ICommandList* commandList, const viewDef_t* viewDef, bool reflections )
 {
 	numInstances = 0;
+	hitTablesValid = false;
 	if( !supported )
 	{
 		return false;
 	}
 
+	reflections = reflections && InitBindless();
+	reflectionScene = reflections;
+
 	instances.clear();
+
+	// the skinned table entries of the last view go; the static ones stay
+	geometries.resize( numStaticGeometries );
 
 	// every entity gets an id (1..), stored in its instances' InstanceID and handed to the
 	// interaction shader per surface, so a noselfshadow caster can skip its own entity
@@ -659,6 +1156,7 @@ bool RayTracingScene::Update( nvrhi::ICommandList* commandList, const viewDef_t*
 		entityIds[ vEntity ] = nextEntityId++;
 	}
 
+	std::unordered_map<const idRenderModel*, bool> instanced;
 	for( const viewEntity_t* vEntity = viewDef->viewEntitys; vEntity != NULL; vEntity = vEntity->next )
 	{
 		if( vEntity->rtShadowModel == NULL )
@@ -666,31 +1164,37 @@ bool RayTracingScene::Update( nvrhi::ICommandList* commandList, const viewDef_t*
 			continue;
 		}
 
-		const ModelBLAS* entry = GetBLAS( commandList, vEntity->rtShadowModel );
-		if( entry == NULL || !entry->blas )
+		const ModelBLAS* entry = GetBLAS( commandList, vEntity->rtShadowModel, reflections );
+		if( entry == NULL )
 		{
 			continue;
 		}
 
-		// idRenderEntity model matrices are column major: world = sum( local[c] * m[c * 4 + r] ) + m[12 + r]
-		nvrhi::rt::InstanceDesc instance;
-		const float* m = vEntity->modelMatrix;
-		for( int r = 0; r < 3; r++ )
-		{
-			instance.transform[ r * 4 + 0 ] = m[ 0 * 4 + r ];
-			instance.transform[ r * 4 + 1 ] = m[ 1 * 4 + r ];
-			instance.transform[ r * 4 + 2 ] = m[ 2 * 4 + r ];
-			instance.transform[ r * 4 + 3 ] = m[ 3 * 4 + r ];
-		}
-		instance.instanceID = GetEntityId( vEntity );
-		instance.instanceMask = 1;
-		// shadow rays hit both sides: Doom 3 shadows come from either face of closed geometry
-		instance.flags = nvrhi::rt::InstanceFlags::TriangleCullDisable;
-		instance.bottomLevelAS = entry->blas;
-		instances.push_back( instance );
+		AddModelInstances( entry, vEntity->modelMatrix, GetEntityId( vEntity ), reflections, RT_MASK_SHADOW );
+		instanced[ vEntity->rtShadowModel ] = true;
 	}
 
-	AddSkinnedInstances( commandList, viewDef );
+	// reflections see the world areas out of view too; they stay out of the shadow rays, which
+	// keep tracing only what this view's lights touch
+	if( reflections )
+	{
+		static const float identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+		for( int i = 0; i < viewDef->numRTAreaModels; i++ )
+		{
+			const idRenderModel* model = viewDef->rtAreaModels[ i ];
+			if( model == NULL || instanced.find( model ) != instanced.end() )
+			{
+				continue;
+			}
+			const ModelBLAS* entry = GetBLAS( commandList, model, true );
+			if( entry != NULL )
+			{
+				AddModelInstances( entry, identity, 0, true, RT_MASK_REFLECTION_ONLY );
+			}
+		}
+	}
+
+	AddSkinnedInstances( commandList, viewDef, reflections );
 
 	if( instances.empty() )
 	{
@@ -704,7 +1208,7 @@ bool RayTracingScene::Update( nvrhi::ICommandList* commandList, const viewDef_t*
 		nvrhi::rt::AccelStructDesc tlasDesc;
 		tlasDesc.isTopLevel = true;
 		tlasDesc.topLevelMaxInstances = tlasCapacity;
-		tlasDesc.debugName = "RT shadow TLAS";
+		tlasDesc.debugName = "RT TLAS";
 		tlas = device->createAccelStruct( tlasDesc );
 		if( !tlas )
 		{
@@ -717,5 +1221,10 @@ bool RayTracingScene::Update( nvrhi::ICommandList* commandList, const viewDef_t*
 
 	commandList->buildTopLevelAccelStruct( tlas, instances.data(), instances.size() );
 	numInstances = int( instances.size() );
+
+	if( reflections )
+	{
+		UploadHitTables( commandList );
+	}
 	return true;
 }

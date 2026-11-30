@@ -21,8 +21,8 @@ The upstream readme follows unchanged after this section.
 | Persistent corpses | Working. Ragdolled demons can stay instead of burning away, up to a cap. |
 | Crouch options | Toggle crouch and gamepad B-button crouch, in Controls. |
 | Parallax occlusion mapping | Working on DX12, with height maps derived from normal maps. Vulkan compiled but not yet tested. |
-| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, volumetric fog, ambient dust, soft particles, particle lighting and parallax mapping are in System Options. Corpses is in Game Options. Toggle Crouch and Gamepad B Button Crouch are in Controls. |
-| Ray-traced reflections | Planned |
+| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, ray-traced reflections, volumetric fog, ambient dust, soft particles, particle lighting and parallax mapping are in System Options. Corpses is in Game Options. Toggle Crouch and Gamepad B Button Crouch are in Controls. |
+| Ray-traced reflections | First version on DX12: glossy surfaces reflect the level, lit by the view's lights. Best with Ray Reconstruction. |
 
 ## Per-object motion vectors (2026-11-29)
 
@@ -198,6 +198,37 @@ With a zombie in view and game time frozen (4K, TAA, two runs of 230 frames each
 Not done yet: alpha-tested static surfaces (grates) in the acceleration structures, which would remove the shadow maps entirely, a soft shadow denoiser for builds without DLSS Ray Reconstruction, and Vulkan.
 
 This work also fixed an engine bug: the binding set cache compared each request with the descriptor NVRHI stored. NVRHI stores the unwrapped acceleration structure pointer, so a set holding one never matched, and a new descriptor set was created on every draw until D3D12 reported "Failed to grow a descriptor heap!". The cache now keeps the descriptor it was asked for.
+
+## Ray-traced reflections
+
+`r_rtReflections 1`, or "Ray Traced Reflections" in System Options (DX12, a GPU with DXR 1.1). Glossy surfaces reflect the level instead of a generic environment probe. Three compute passes run after the opaque scene is lit, before the fog and translucent surfaces (`neo/renderer/Passes/RTReflectionsPass.cpp`, `builtin/rt/reflections_*.cs.hlsl`):
+
+1. **Trace.** Each pixel with a roughness below `r_rtReflectionsMaxRoughness` traces one ray into the ray-traced scene, from the normal, roughness and specular albedo the Ray Reconstruction guide pass writes. With Ray Reconstruction the ray samples the GGX lobe, a new sample each frame, and Ray Reconstruction averages them. Without it, rays take the mirror direction only, on surfaces up to `r_rtReflectionsMaxRoughnessNoRR` (0.3). Rays leave above the surface's real plane (from the depth buffer), as normal maps often send a mirror ray into the surface at grazing angles. Alpha-tested surfaces such as grates are tested against their texture, so rays pass through their holes.
+2. **Shade.** A hit that the lit scene shows on screen takes its colour, which already has every Doom 3 lighting effect in it. Other hits are lit like the interaction passes light surfaces: one dispatch per light stage of the view, with the light's projection and falloff textures, its colour and a shadow ray (diffuse only). They also get what their material gives off (lamps, screens) and the irradiance probe's ambient light, as the lit scene gets it. Rays that leave the level take the radiance probe.
+3. **Composite.** The reflected light times each pixel's specular albedo is added to the HDR scene. The ambient pass fades its probe specular out by the same weight, so the two do not add up.
+
+What the rays see:
+- static models, movers, and skinned characters that cast shadows into the view's lights;
+- every world area, also out of view, so reflections behind the camera are not empty;
+- drawn surfaces that cast no ray-traced shadow (alpha-tested, `noshadows`) as well. They sit in a second acceleration structure per model that shadow rays skip, so the ray-traced shadows are unchanged. Tested: with nothing reflected, the image with reflections on is identical to the image with them off.
+
+Hit shading needs the surface's texture coordinates and material at any hit, so the ray-traced scene now keeps one geometry per surface, with a geometry table, a material table (first diffuse stage, alpha test, first additive or unlit stage as emission) and a bindless descriptor table of the textures and buffers they use (`RayTracingScene`, `builtin/rt/rt_tables.inc.hlsl`).
+
+Not reflected yet: translucent surfaces (glass, particles, decals), entities outside the view other than the world, and characters that cast no shadow into a view light. Off-screen hits are lit only by the lights of the view, so a light behind the camera does not light what the reflections show there. Ray Reconstruction does not get the reflection hit distance yet. Vulkan is not supported.
+
+| Cvar | Default | Purpose |
+|------|---------|---------|
+| `r_rtReflections` | `0` | Ray-traced reflections |
+| `r_rtReflectionsMaxRoughness` | `0.5` | Rougher surfaces keep the probe reflections; the ray-traced ones fade out over the last fifth |
+| `r_rtReflectionsMaxRoughnessNoRR` | `0.3` | The same without Ray Reconstruction, where rays only take the mirror direction |
+| `r_rtReflectionsIntensity` | `1` | Scales the reflections |
+| `r_rtReflectionsScreenReuse` | `1` | Hits the lit scene shows on screen take its colour |
+| `r_rtReflectionsShadows` | `1` | Shadow rays from off-screen hits to the lights |
+| `r_rtReflectionsAmbient` | `1` | Scales the probe ambient off-screen hits get; 1 = as the lit scene gets it |
+| `r_rtReflectionsDistance` | `4096` | How far a ray looks, in game units |
+| `r_rtReflectionsDebug` | `0` | 1 what the rays hit, 2 the reflected light, 3 what is added, 4 hit distance and screen reuse, 5 normals facing the eye. Under Ray Reconstruction these views come out with the scene's own texture detail, because Ray Reconstruction rebuilds detail from its albedo guide; use them with DLSS off. |
+
+Tested on alphalabs1 on the RTX 5090. Cost at 3840x2160 with DLSS Quality and Ray Reconstruction, ray-traced shadows and fog on: +0.45 ms (4.58 to 5.03 ms, two runs of 230 frames each). The corridor's metal walls are fairly rough, so there the reflections are soft and subtle. Smoother floors and panels elsewhere should show them more, but they have not been looked at yet.
 
 ## Volumetric lighting and fog
 

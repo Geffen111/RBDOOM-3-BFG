@@ -56,4 +56,7 @@ compile_shaders_all_platforms(
     SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/builtin/lighting/interactionRT.vs.hlsl ${CMAKE_CURRENT_SOURCE_DIR}/builtin/lighting/interactionRT.ps.hlsl
         ${CMAKE_CURRENT_SOURCE_DIR}/builtin/fog/volumetric_injectRT.cs.hlsl ${CMAKE_CURRENT_SOURCE_DIR}/builtin/fog/volumetric_inject.cs.hlsl
         ${CMAKE_CURRENT_SOURCE_DIR}/builtin/fog/volumetric_common.inc.hlsl
+        ${CMAKE_CURRENT_SOURCE_DIR}/builtin/rt/reflections_trace.cs.hlsl ${CMAKE_CURRENT_SOURCE_DIR}/builtin/rt/reflections_light.cs.hlsl
+        ${CMAKE_CURRENT_SOURCE_DIR}/builtin/rt/reflections_composite.cs.hlsl ${CMAKE_CURRENT_SOURCE_DIR}/builtin/rt/reflections_common.inc.hlsl
+        ${CMAKE_CURRENT_SOURCE_DIR}/builtin/rt/rt_tables.inc.hlsl
 )

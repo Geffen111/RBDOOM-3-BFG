@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2015-2024 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -70,6 +71,8 @@ void idRenderWorldLocal::FreeWorld()
 			common->Error( "FreeWorld: unexpected remaining entityRefs" );
 		}
 	}
+
+	areaModels.Clear();	// fork: the area models go with the world
 
 	if( portalAreas )
 	{
@@ -990,6 +993,7 @@ void idRenderWorldLocal::AddWorldModelEntities()
 	// add the world model for each portal area
 	// we can't just call AddEntityDef, because that would place the references
 	// based on the bounding box, rather than explicitly into the correct area
+	areaModels.Clear();
 	for( int i = 0; i < numPortalAreas; i++ )
 	{
 		common->UpdateLevelLoadPacifier();
@@ -1017,6 +1021,7 @@ void idRenderWorldLocal::AddWorldModelEntities()
 		}
 
 		idRenderModel* hModel = def->parms.hModel;
+		areaModels.Append( hModel );
 
 		for( int j = 0; j < hModel->NumSurfaces(); j++ )
 		{
