@@ -102,8 +102,10 @@ private:
 	ComputeShader			range;
 	ComputeShader			finish;
 	ComputeShader			downsample;
+	ComputeShader			highpass;
 
 	nvrhi::TextureHandle	scratch[2];			// R32F ping-pong heights, sized for the largest level
+	nvrhi::TextureHandle	coarse;				// R32F, the coarse level kept for r_parallaxDeriveHighPass
 	int						scratchSize;
 	nvrhi::BufferHandle		rangeBuffer;		// ordered uint min and max
 

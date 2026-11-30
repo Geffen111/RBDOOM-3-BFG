@@ -33,6 +33,7 @@ idCVar r_parallaxDeriveSize( "r_parallaxDeriveSize", "512", CVAR_RENDERER | CVAR
 idCVar r_parallaxDeriveIterations( "r_parallaxDeriveIterations", "48", CVAR_RENDERER | CVAR_INTEGER, "Jacobi iterations per grid level when deriving a height map", 2, 512 );
 idCVar r_parallaxDerivePerFrame( "r_parallaxDerivePerFrame", "4", CVAR_RENDERER | CVAR_INTEGER, "most height maps derived in one frame (about 0.9 ms each at 512 on an RTX 5090)", 1, 4096 );
 idCVar r_parallaxDeriveFlipY( "r_parallaxDeriveFlipY", "0", CVAR_RENDERER | CVAR_BOOL, "debugging: negate the normal map's y slope when deriving heights" );
+idCVar r_parallaxDeriveHighPass( "r_parallaxDeriveHighPass", "2", CVAR_RENDERER | CVAR_INTEGER | CVAR_ARCHIVE, "removes the broad bulges and tilts from derived height maps that bend straight seams: keeps only relief finer than this many halvings of the height map's size (0 = keep all)", 0, 8 );
 idCVar r_parallaxDeriveSlopeLimit( "r_parallaxDeriveSlopeLimit", "4", CVAR_RENDERER | CVAR_FLOAT, "steepest slope taken from a normal map when deriving heights", 0.5f, 32.0f );
 
 struct ParallaxDeriveConstants
@@ -112,6 +113,7 @@ void ParallaxHeightPass::Init( nvrhi::IDevice* _device, CommonRenderPasses* _com
 				  CreateShader( range, "builtin/lighting/parallax_range", rangeLayout ) &&
 				  CreateShader( finish, "builtin/lighting/parallax_finish", finishLayout ) &&
 				  CreateShader( downsample, "builtin/lighting/parallax_downsample", downsampleLayout ) &&
+				  CreateShader( highpass, "builtin/lighting/parallax_highpass", solveLayout ) &&
 				  rangeBuffer != nullptr;
 
 	if( !initialized )
@@ -196,6 +198,8 @@ bool ParallaxHeightPass::Derive( nvrhi::ICommandList* commandList, const idImage
 		scratch[0] = device->createTexture( desc );
 		desc.debugName = "ParallaxHeightScratch1";
 		scratch[1] = device->createTexture( desc );
+		desc.debugName = "ParallaxHeightCoarse";
+		coarse = device->createTexture( desc );
 	}
 
 	// grid levels, finest first, down to a few texels
@@ -218,6 +222,14 @@ bool ParallaxHeightPass::Derive( nvrhi::ICommandList* commandList, const idImage
 
 	const int iterations = ( r_parallaxDeriveIterations.GetInteger() + 1 ) & ~1;	// even, so each level ends in the texture it started in
 	const float slopeLimit = r_parallaxDeriveSlopeLimit.GetFloat();
+
+	// high pass: the solution of the level r_parallaxDeriveHighPass halvings below the finest is the
+	// broad shape to take away at the end
+	int coarseLevel = -1;
+	if( r_parallaxDeriveHighPass.GetInteger() > 0 && levels.Num() > 1 )
+	{
+		coarseLevel = Min( r_parallaxDeriveHighPass.GetInteger(), levels.Num() - 1 );
+	}
 
 	int current = 0;
 	commandList->clearTextureFloat( scratch[ current ], nvrhi::AllSubresources, nvrhi::Color( 0.0f ) );
@@ -271,6 +283,35 @@ bool ParallaxHeightPass::Derive( nvrhi::ICommandList* commandList, const idImage
 			Dispatch( commandList, solve, bindings, &c, level.width, level.height );
 			current ^= 1;
 		}
+
+		if( l == coarseLevel )
+		{
+			nvrhi::TextureSlice slice;
+			slice.width = level.width;
+			slice.height = level.height;
+			commandList->copyTexture( coarse, slice, scratch[ current ], slice );
+		}
+	}
+
+	if( coarseLevel > 0 )
+	{
+		ParallaxDeriveConstants c = {};
+		c.size[0] = width;
+		c.size[1] = height;
+		c.sourceSize[0] = levels[ coarseLevel ].width;
+		c.sourceSize[1] = levels[ coarseLevel ].height;
+
+		nvrhi::BindingSetDesc bindings;
+		bindings.bindings =
+		{
+			nvrhi::BindingSetItem::PushConstants( 0, sizeof( ParallaxDeriveConstants ) ),
+			nvrhi::BindingSetItem::Texture_SRV( 0, scratch[ current ] ),
+			nvrhi::BindingSetItem::Texture_SRV( 1, coarse ),
+			nvrhi::BindingSetItem::Sampler( 0, commonPasses->m_LinearWrapSampler ),
+			nvrhi::BindingSetItem::Texture_UAV( 0, scratch[ current ^ 1 ] )
+		};
+		Dispatch( commandList, highpass, bindings, &c, width, height );
+		current ^= 1;
 	}
 
 	// the final texture, with its mips
@@ -359,8 +400,9 @@ void ParallaxHeightPass::Update( nvrhi::ICommandList* commandList, const viewDef
 	}
 
 	// derivation settings changed: derive everything again
-	if( r_parallaxDeriveFlipY.IsModified() || r_parallaxDeriveSize.IsModified() || r_parallaxDeriveIterations.IsModified() || r_parallaxDeriveSlopeLimit.IsModified() )
+	if( r_parallaxDeriveFlipY.IsModified() || r_parallaxDeriveSize.IsModified() || r_parallaxDeriveIterations.IsModified() || r_parallaxDeriveSlopeLimit.IsModified() || r_parallaxDeriveHighPass.IsModified() )
 	{
+		r_parallaxDeriveHighPass.ClearModified();
 		r_parallaxDeriveFlipY.ClearModified();
 		r_parallaxDeriveSize.ClearModified();
 		r_parallaxDeriveIterations.ClearModified();

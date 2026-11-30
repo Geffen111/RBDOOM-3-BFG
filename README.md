@@ -423,7 +423,7 @@ Tested: both rows toggle and are saved to the config. With Toggle Crouch on, one
 Where the height map comes from:
 
 - A `parallaxmap <image> [depth]` line in the material, if there is one.
-- Otherwise world materials (`textures/...`) derive one from their own normal map on the GPU (`ParallaxHeightPass`). Doom 3 keeps most of its relief only in normal maps baked from high-polygon models, so this is what makes walls and floors work. The slopes are integrated into heights by relaxing a Poisson equation from a coarse grid up to the full size, and the result keeps its real depth range, so a shallow texture stays shallow. Heights are derived the first time a material is drawn, a few per frame, and dropped when the level changes.
+- Otherwise world materials (`textures/...`) derive one from their own normal map on the GPU (`ParallaxHeightPass`). Doom 3 keeps most of its relief only in normal maps baked from high-polygon models, so this is what makes walls and floors work. The slopes are integrated into heights by relaxing a Poisson equation from a coarse grid up to the full size, and the result keeps its real depth range, so a shallow texture stays shallow. Heights are derived the first time a material is drawn, a few per frame, and dropped when the level changes. Doom 3's normal maps were baked panel by panel, so their slopes don't add up across a tiled texture, and the integrated heights carry broad bowls and ramps under the real relief. Parallax mapping turns those into displacement that grows across the surface, which bent straight floor seams. The solver's coarse grid level holds that broad shape, so it is subtracted at the end (`r_parallaxDeriveHighPass`).
 - Otherwise models use the source image of the `heightmap()` call in their bump map, when that file exists. Character and model textures are UV atlases, whose seams would tear derived heights.
 
 Decals and other blended surfaces are left flat so they do not slide over the surface under them.
@@ -436,6 +436,7 @@ Decals and other blended surfaces are left flat so they do not slide over the su
 | `r_parallaxSteps`, `r_parallaxMinSteps` | `32`, `8` | Ray steps at grazing angles and head on |
 | `r_parallaxDerivePerFrame` | `4` | Height maps derived per frame (about 0.9 ms each) |
 | `r_parallaxDeriveSize`, `r_parallaxDeriveIterations` | `512`, `48` | Derived height map size and solver iterations per grid level |
+| `r_parallaxDeriveHighPass` | `2` | Keeps only derived relief finer than this many halvings of the height map (2 = a quarter of its size); 0 keeps the broad bulges that bend seams |
 | `r_parallaxDebug` | `0` | Show height maps instead of lit surfaces (shadow-mapped lights only) |
 | `parallaxStatus [filter]` | | Lists the loaded materials with height maps, and how many have been derived |
 
