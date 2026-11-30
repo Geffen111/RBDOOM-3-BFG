@@ -1179,6 +1179,7 @@ void RayTracingScene::UploadHitTables( nvrhi::ICommandList* commandList )
 bool RayTracingScene::Update( nvrhi::ICommandList* commandList, const viewDef_t* viewDef, bool reflections )
 {
 	numInstances = 0;
+	numReflectionOnlyEntities = 0;
 	hitTablesValid = false;
 	if( !supported )
 	{
@@ -1228,6 +1229,26 @@ bool RayTracingScene::Update( nvrhi::ICommandList* commandList, const viewDef_t*
 
 		AddModelInstances( entry, vEntity->modelMatrix, GetEntityId( vEntity ), reflections, RT_MASK_SHADOW );
 		instanced[ vEntity->rtShadowModel ] = true;
+	}
+
+	// entities that cast no shadow (noshadows and the like) are still seen by reflection and
+	// ambient occlusion rays: all their geometry goes in with the mask shadow rays skip
+	if( reflections )
+	{
+		for( const viewEntity_t* vEntity = viewDef->viewEntitys; vEntity != NULL; vEntity = vEntity->next )
+		{
+			if( vEntity->rtReflectionModel == NULL )
+			{
+				continue;
+			}
+
+			const ModelBLAS* entry = GetBLAS( commandList, vEntity->rtReflectionModel, true );
+			if( entry != NULL )
+			{
+				AddModelInstances( entry, vEntity->modelMatrix, GetEntityId( vEntity ), true, RT_MASK_REFLECTION_ONLY );
+				numReflectionOnlyEntities++;
+			}
+		}
 	}
 
 	// reflections see the world areas out of view too; they stay out of the shadow rays, which

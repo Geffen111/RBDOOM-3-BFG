@@ -864,8 +864,8 @@ void R_RenderView( viewDef_t* parms )
 	// adds ambient surfaces and create any necessary interaction surfaces to add to the light lists
 	R_AddModels();
 
-	// fork: ray traced reflections trace against the world areas out of view as well
-	if( R_UseRTReflections() && !tr.viewDef->isSubview && tr.viewDef->renderWorld != NULL && tr.viewDef->renderWorld->areaModels.Num() > 0 )
+	// fork: ray traced reflections and the light grid refresh trace against the world areas out of view as well
+	if( ( R_UseRTReflections() || R_UseRTGI() ) && !tr.viewDef->isSubview && tr.viewDef->renderWorld != NULL && tr.viewDef->renderWorld->areaModels.Num() > 0 )
 	{
 		tr.viewDef->rtAreaModels = tr.viewDef->renderWorld->areaModels.Ptr();
 		tr.viewDef->numRTAreaModels = tr.viewDef->renderWorld->areaModels.Num();

@@ -83,6 +83,14 @@ public:
 	int						imageSingleProbeSize; // including border
 	int						imageBorderSize;
 
+	// fork: the ray traced refresh of this grid (RTGIPass). A runtime atlas laid out as the baked one,
+	// which starts as its copy; the probes RTGIPass traces next; and which grid points it may trace
+	mutable idImage*		giImage = NULL;
+	mutable bool			giReady = false;
+	mutable int				giCursor = 0;
+	mutable idList<int>		giProbes;
+	mutable bool			giProbesBuilt = false;
+
 	LightGrid();
 
 	// setup light grid for given world bounds

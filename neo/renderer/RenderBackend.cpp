@@ -1314,10 +1314,17 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 			globalImages->ambientOcclusionImage[0]->Bind();
 		}
 
-		GL_SelectTexture( INTERACTION_TEXUNIT_AMBIENT_CUBE1 );
-		lightGrid.GetIrradianceImage()->Bind();
+		// fork: the area's ray traced copy of its grid (RTGIPass), once it has one; never while baking
+		idImage* irradianceAtlas = lightGrid.GetIrradianceImage();
+		if( lightGrid.giReady && lightGrid.giImage != NULL && R_UseRTGI() && !( viewDef->renderView.rdflags & RDF_IRRADIANCE ) )
+		{
+			irradianceAtlas = lightGrid.giImage;
+		}
 
-		idVec2i res = lightGrid.GetIrradianceImage()->GetUploadResolution();
+		GL_SelectTexture( INTERACTION_TEXUNIT_AMBIENT_CUBE1 );
+		irradianceAtlas->Bind();
+
+		idVec2i res = irradianceAtlas->GetUploadResolution();
 		idVec4 textureSize( res.x, res.y, 1.0f / res.x, 1.0f / res.y );
 
 		renderProgManager.SetUniformValue( RENDERPARM_CASCADEDISTANCES, textureSize.ToFloatPtr() );
@@ -5422,6 +5429,128 @@ void idRenderBackend::DrawVolumetricFog( const viewDef_t* _viewDef )
 
 /*
 ==================
+idRenderBackend::GatherRTLights
+
+fork: the light stages the ray traced passes light their hits with, set up as the interaction
+passes set them up: this view's lights, then the lights near the view that light nothing in it
+(R_AddRTReflectionLights). Returns how many view lights it went through
+==================
+*/
+int idRenderBackend::GatherRTLights( const viewDef_t* _viewDef, idList<RTReflectionLight>& lights )
+{
+	const float lightScale = r_lightScale.GetFloat();
+
+	// one entry per light stage, like the interaction passes
+	auto addLight = [&]( const idMaterial * lightShader, const float* lightRegs, idImage * falloffImage, const idVec3 & origin, const idPlane * lightProject, bool shadow )
+	{
+		if( lightShader->IsFogLight() || lightShader->IsBlendLight() )
+		{
+			return;
+		}
+
+		RTReflectionLight light;
+		light.falloffImage = falloffImage ? ( nvrhi::ITexture* )falloffImage->GetTextureHandle() : nullptr;
+		if( light.falloffImage == nullptr )
+		{
+			return;
+		}
+		light.origin = origin;
+		light.ambient = lightShader->IsAmbientLight();
+		light.shadow = shadow;
+
+		for( int lightStageNum = 0; lightStageNum < lightShader->GetNumStages(); lightStageNum++ )
+		{
+			const shaderStage_t* lightStage = lightShader->GetStage( lightStageNum );
+			if( !lightRegs[ lightStage->conditionRegister ] || lightStage->texture.image == NULL )
+			{
+				continue;
+			}
+
+			light.color.Set(
+				lightScale * lightRegs[ lightStage->color.registers[0] ],
+				lightScale * lightRegs[ lightStage->color.registers[1] ],
+				lightScale * lightRegs[ lightStage->color.registers[2] ] );
+			if( light.color.x <= 0.0f && light.color.y <= 0.0f && light.color.z <= 0.0f )
+			{
+				continue;
+			}
+
+			light.projectionImage = ( nvrhi::ITexture* )lightStage->texture.image->GetTextureHandle();
+			if( light.projectionImage == nullptr )
+			{
+				continue;
+			}
+
+			for( int i = 0; i < 4; i++ )
+			{
+				light.projection[i] = lightProject[i];
+			}
+			if( lightStage->texture.hasMatrix )
+			{
+				float lightTextureMatrix[16];
+				RB_GetShaderTextureMatrix( lightRegs, &lightStage->texture, lightTextureMatrix );
+				RB_BakeTextureMatrixIntoTexgen( light.projection, lightTextureMatrix );
+			}
+
+			lights.Append( light );
+		}
+	};
+
+	int viewLights = 0;
+	for( const viewLight_t* vLight = _viewDef->viewLights; vLight != NULL; vLight = vLight->next )
+	{
+		addLight( vLight->lightShader, vLight->shaderRegisters, vLight->falloffImage, vLight->globalLightOrigin, vLight->lightProject, vLight->shadowLOD > -1 );
+		viewLights++;
+	}
+
+	// lights near the view that light nothing in it, for the hits out of view (R_AddRTReflectionLights)
+	for( int i = 0; i < _viewDef->numRTExtraLights; i++ )
+	{
+		const rtReflectionLight_t& l = _viewDef->rtExtraLights[i];
+		addLight( l.lightShader, l.shaderRegisters, l.falloffImage, l.origin, l.lightProject, l.castsShadows );
+	}
+	return viewLights;
+}
+
+/*
+==================
+idRenderBackend::DrawRTGI
+
+fork: the ray traced light grid refresh (RTGIPass), before the ambient pass samples the grids:
+a budget of the probes of the areas in view trace the scene, their hits are lit by the same
+light stages as the reflection hits, and the result is blended into the areas' runtime atlases
+==================
+*/
+void idRenderBackend::DrawRTGI( const viewDef_t* _viewDef )
+{
+	OPTICK_GPU_EVENT( "Render_RTGI" );
+	renderLog.OpenBlock( "Render_RTGI", colorGreen );
+
+	if( rtgiPass->Trace( commandList, _viewDef, rtScene, uint32_t( tr.frameCount ) ) )
+	{
+		idList<RTReflectionLight> lights;
+		GatherRTLights( _viewDef, lights );
+		for( const RTReflectionLight& light : lights )
+		{
+			rtgiPass->AddLight( commandList, light );
+		}
+		rtgiPass->Integrate( commandList );
+
+		rtgiActive = true;
+		rtgiLastFrame = tr.frameCount;
+		rtgiLastProbes = rtgiPass->GetNumProbes();
+		rtgiLastAreas = rtgiPass->GetNumAreas();
+		rtgiLastLights = rtgiPass->GetNumLights();
+	}
+
+	// the compute passes replaced the command list's graphics state
+	currentPipeline = nullptr;
+
+	renderLog.CloseBlock();
+}
+
+/*
+==================
 idRenderBackend::DrawRTReflections
 
 fork: ray traced reflections (RTReflectionsPass), traced from the Ray Reconstruction guides into
@@ -5443,78 +5572,13 @@ void idRenderBackend::DrawRTReflections( const viewDef_t* _viewDef )
 	if( rtReflectionsPass->Trace( commandList, _viewDef, rtScene, depthTexture, globalImages->rrNormalRoughnessImage->GetTextureHandle(),
 								  globalImages->rrSpecularAlbedoImage->GetTextureHandle(), colorTexture, uint32_t( tr.frameCount ) ) )
 	{
-		const float lightScale = r_lightScale.GetFloat();
-
-		// one dispatch per light stage, like the interaction passes
-		auto addLight = [&]( const idMaterial * lightShader, const float* lightRegs, idImage * falloffImage, const idVec3 & origin, const idPlane * lightProject, bool shadow )
-		{
-			if( lightShader->IsFogLight() || lightShader->IsBlendLight() )
-			{
-				return;
-			}
-
-			RTReflectionLight light;
-			light.falloffImage = falloffImage ? ( nvrhi::ITexture* )falloffImage->GetTextureHandle() : nullptr;
-			if( light.falloffImage == nullptr )
-			{
-				return;
-			}
-			light.origin = origin;
-			light.ambient = lightShader->IsAmbientLight();
-			light.shadow = shadow;
-
-			for( int lightStageNum = 0; lightStageNum < lightShader->GetNumStages(); lightStageNum++ )
-			{
-				const shaderStage_t* lightStage = lightShader->GetStage( lightStageNum );
-				if( !lightRegs[ lightStage->conditionRegister ] || lightStage->texture.image == NULL )
-				{
-					continue;
-				}
-
-				light.color.Set(
-					lightScale * lightRegs[ lightStage->color.registers[0] ],
-					lightScale * lightRegs[ lightStage->color.registers[1] ],
-					lightScale * lightRegs[ lightStage->color.registers[2] ] );
-				if( light.color.x <= 0.0f && light.color.y <= 0.0f && light.color.z <= 0.0f )
-				{
-					continue;
-				}
-
-				light.projectionImage = ( nvrhi::ITexture* )lightStage->texture.image->GetTextureHandle();
-				if( light.projectionImage == nullptr )
-				{
-					continue;
-				}
-
-				for( int i = 0; i < 4; i++ )
-				{
-					light.projection[i] = lightProject[i];
-				}
-				if( lightStage->texture.hasMatrix )
-				{
-					float lightTextureMatrix[16];
-					RB_GetShaderTextureMatrix( lightRegs, &lightStage->texture, lightTextureMatrix );
-					RB_BakeTextureMatrixIntoTexgen( light.projection, lightTextureMatrix );
-				}
-
-				rtReflectionsPass->AddLight( commandList, light );
-			}
-		};
-
-		rtReflectionsViewLights = 0;
-		for( const viewLight_t* vLight = _viewDef->viewLights; vLight != NULL; vLight = vLight->next )
-		{
-			addLight( vLight->lightShader, vLight->shaderRegisters, vLight->falloffImage, vLight->globalLightOrigin, vLight->lightProject, vLight->shadowLOD > -1 );
-			rtReflectionsViewLights++;
-		}
-
-		// lights near the view that light nothing in it, for the hits out of view (R_AddRTReflectionLights)
-		for( int i = 0; i < _viewDef->numRTExtraLights; i++ )
-		{
-			const rtReflectionLight_t& l = _viewDef->rtExtraLights[i];
-			addLight( l.lightShader, l.shaderRegisters, l.falloffImage, l.origin, l.lightProject, l.castsShadows );
-		}
+		idList<RTReflectionLight> lights;
+		rtReflectionsViewLights = GatherRTLights( _viewDef, lights );
 		rtReflectionsExtraLights = _viewDef->numRTExtraLights;
+		for( const RTReflectionLight& light : lights )
+		{
+			rtReflectionsPass->AddLight( commandList, light );
+		}
 		rtReflectionsLightDispatches = rtReflectionsPass->GetNumLights();
 
 		rtReflectionsPass->Composite( commandList, colorTexture );
@@ -6806,17 +6870,20 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 	rtShadowsActive = false;
 	rtReflectionsActive = false;
 	rtaoActive = false;
+	rtgiActive = false;
 	const bool rtShadowsWanted = is3D && R_UseRayTracedShadows() && _viewDef->viewLights != NULL;
 	const bool rtReflectionsWanted = is3D && rrGuidesWritten && rtReflectionsPass != nullptr && R_UseRTReflections();
 	const bool rtaoWanted = is3D && rrGuidesWritten && rtaoPass != nullptr && R_UseRTAO() && !_viewDef->isSubview &&
 							!( _viewDef->renderView.rdflags & RDF_NOAMBIENT );
+	// the light grid refresh: only for the main view, and never while the grid is being baked
+	const bool rtgiWanted = is3D && rtgiPass != nullptr && R_UseRTGI() && !_viewDef->isSubview && !( _viewDef->renderView.rdflags & RDF_NOAMBIENT );
 	bool rtSceneBuilt = false;
-	if( ( rtShadowsWanted || rtReflectionsWanted || rtaoWanted ) && !( _viewDef->renderView.rdflags & RDF_IRRADIANCE ) )
+	if( ( rtShadowsWanted || rtReflectionsWanted || rtaoWanted || rtgiWanted ) && !( _viewDef->renderView.rdflags & RDF_IRRADIANCE ) )
 	{
 		OPTICK_GPU_EVENT( "Build_RTShadowScene" );
 		renderLog.OpenBlock( "Build_RTShadowScene", colorYellow );
 		// the ambient occlusion wants every drawn surface too, not only the shadow casters
-		rtSceneBuilt = rtScene->Update( commandList, _viewDef, rtReflectionsWanted || rtaoWanted );
+		rtSceneBuilt = rtScene->Update( commandList, _viewDef, rtReflectionsWanted || rtaoWanted || rtgiWanted );
 		rtShadowsActive = rtSceneBuilt && rtShadowsWanted;
 		rtReflectionsActive = rtSceneBuilt && rtReflectionsWanted && rtScene->HasHitTables();
 		renderLog.CloseBlock();
@@ -6861,6 +6928,12 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 	//-------------------------------------------------
 	// render static lighting and consider SSAO results
 	//-------------------------------------------------
+
+	// fork: the light grid probes the ambient pass samples, refreshed by rays first
+	if( rtgiWanted && rtSceneBuilt && rtScene->HasHitTables() )
+	{
+		DrawRTGI( _viewDef );
+	}
 
 	// fork: ray traced reflections, traced after the lighting, take over the probe specular
 	rtReflectionsFadeRoughness = ( is3D && rrGuidesWritten && rtReflectionsPass != nullptr && R_UseRTReflections() ) ? R_RTReflectionsMaxRoughness() : 0.0f;

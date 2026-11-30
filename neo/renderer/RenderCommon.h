@@ -422,6 +422,9 @@ struct viewEntity_t
 
 	// static model this entity puts into the ray traced shadow scene, NULL if it casts into the shadow maps only
 	const idRenderModel*	rtShadowModel;
+	// static model of an entity that casts no ray traced shadow (noshadows, noselfshadow or shadow
+	// suppression in one light) but is still seen in ray traced reflections and occludes RT ambient occlusion
+	const idRenderModel*	rtReflectionModel;
 	bool					rtSkinnedCaster;	// its GPU skinned surfaces go into the ray traced scene, skinned each frame
 	int						entityIndex;		// the entityDef's index, stable while it lives, for the back end
 
@@ -1404,6 +1407,7 @@ bool R_UseDLSSRayReconstruction();
 bool R_UseRayTracedShadows();
 bool R_UseRTReflections();
 bool R_UseRTAO();
+bool R_UseRTGI();
 bool R_HDROutput();
 bool R_HDRDisplayIsHDR();
 float R_HDRPeakNits();

@@ -198,6 +198,11 @@ public:
 	{
 		return numInstances;
 	}
+	// entities of the last view in the scene for reflections and ambient occlusion only (noshadows)
+	int						GetNumReflectionOnlyEntities() const
+	{
+		return numReflectionOnlyEntities;
+	}
 	int						GetNumSkinned() const
 	{
 		return numSkinned;
@@ -312,6 +317,7 @@ public:
 	size_t									tlasCapacity = 0;
 	std::vector<nvrhi::rt::InstanceDesc>	instances;
 	int										numInstances = 0;
+	int										numReflectionOnlyEntities = 0;
 };
 
 #endif

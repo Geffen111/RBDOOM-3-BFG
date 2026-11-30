@@ -497,6 +497,12 @@ float R_HDRPeakNits()
 	return ( reported > 0.0f ) ? reported : 1000.0f;
 }
 
+bool R_UseRTGI()
+{
+	extern idCVar r_rtgi;
+	return r_rtgi.GetBool() && backEnd.GetRayTracingScene() != nullptr && backEnd.GetRayTracingScene()->IsSupported();
+}
+
 bool R_UseRTAO()
 {
 	extern idCVar r_rtao;
@@ -1898,6 +1904,7 @@ static void R_RTStatus_f( const idCmdArgs& args )
 	if( scene )
 	{
 		common->Printf( "last view         : %d instances (%d skinned), %d static BLAS (%zu triangles) cached\n", scene->GetNumInstances(), scene->GetNumSkinned(), scene->GetNumBLAS(), scene->GetBLASTriangles() );
+		common->Printf( "                    %d entities without shadows, for reflections and ambient occlusion only\n", scene->GetNumReflectionOnlyEntities() );
 		common->Printf( "skinned surfaces  : %d casting, %d kept in shadow maps for the entity, %d for the material\n", scene->skinnedSeen,
 						scene->skinnedRejectedEntity, scene->skinnedRejectedMaterial );
 		common->Printf( "skinned BLASes    : %d kept as they were, %d refitted, %d built\n", scene->skinnedKept, scene->skinnedRefit, scene->skinnedBuilt );
@@ -1905,6 +1912,17 @@ static void R_RTStatus_f( const idCmdArgs& args )
 	if( R_UseRTAO() )
 	{
 		common->Printf( "ambient occlusion : %s\n", ( backEnd.rtaoLastFrame >= 0 && tr.frameCount - backEnd.rtaoLastFrame <= 2 ) ? "ray traced" : "on, but no recent view traced it (SSAO or none)" );
+	}
+	if( R_UseRTGI() )
+	{
+		if( backEnd.rtgiLastFrame >= 0 && tr.frameCount - backEnd.rtgiLastFrame <= 2 )
+		{
+			common->Printf( "light grid        : %d probes traced in %d areas, %d light stage dispatches\n", backEnd.rtgiLastProbes, backEnd.rtgiLastAreas, backEnd.rtgiLastLights );
+		}
+		else
+		{
+			common->Printf( "light grid        : on, but no recent view refreshed it (no baked grid in view?)\n" );
+		}
 	}
 	if( R_UseRTReflections() )
 	{

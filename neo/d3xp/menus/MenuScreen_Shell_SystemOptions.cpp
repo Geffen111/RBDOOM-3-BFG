@@ -61,6 +61,7 @@ int R_DLSSRRMenuState();
 int R_RTShadowsMenuState();
 extern idCVar r_rtReflections;
 extern idCVar r_rtao;
+extern idCVar r_rtgi;
 extern idCVar r_hdrOutput;
 bool R_HDROutput();
 bool R_HDRDisplayIsHDR();
@@ -233,6 +234,14 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler* data )
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_RT_AO );
 	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
 	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_RT_AO );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Ray Traced GI" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_RT_GI );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_RT_GI );
 	options->AddChild( control );
 
 	control = new( TAG_SWF ) idMenuWidget_ControlButton();
@@ -622,6 +631,7 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData
 	originalRTShadows = r_rtShadows.GetInteger();
 	originalRTReflections = r_rtReflections.GetInteger();
 	originalRTAO = r_rtao.GetInteger();
+	originalRTGI = r_rtgi.GetInteger();
 	originalHDROutput = r_hdrOutput.GetInteger();
 	originalRTShadowSoftness = r_rtShadowsLightRadius.GetFloat();
 	originalVolumetricFog = r_volumetricFog.GetInteger();
@@ -883,6 +893,18 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 			static const int numValues = 2;
 			static const int values[numValues] = { 0, 1 };
 			r_rtao.SetInteger( AdjustOption( r_rtao.GetInteger(), values, numValues, adjustAmount ) );
+			break;
+		}
+		case SYSTEM_FIELD_RT_GI:
+		{
+			// the same ray traced scene as the shadows: DX12 and DXR 1.1
+			if( R_RTShadowsMenuState() != 0 )
+			{
+				break;
+			}
+			static const int numValues = 2;
+			static const int values[numValues] = { 0, 1 };
+			r_rtgi.SetInteger( AdjustOption( r_rtgi.GetInteger(), values, numValues, adjustAmount ) );
 			break;
 		}
 		case SYSTEM_FIELD_RT_SHADOW_SOFTNESS:
@@ -1225,6 +1247,17 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 			}
 			return r_rtao.GetBool() ? "#str_swf_enabled" : "#str_swf_disabled";
 		}
+		case SYSTEM_FIELD_RT_GI:
+		{
+			switch( R_RTShadowsMenuState() )
+			{
+				case 2:
+					return "DirectX 12 only";
+				case 3:
+					return "Not supported";
+			}
+			return r_rtgi.GetBool() ? "#str_swf_enabled" : "#str_swf_disabled";
+		}
 		case SYSTEM_FIELD_RT_SHADOW_SOFTNESS:
 		{
 			const int radius = idMath::Ftoi( r_rtShadowsLightRadius.GetFloat() );
@@ -1424,7 +1457,7 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 	}
 
 	if( originalUseDLSS != r_useDLSS.GetInteger() || originalDLSSMode != r_dlssMode.GetInteger() || originalDLSSRR != r_dlssRR.GetInteger() ||
-			originalRTShadows != r_rtShadows.GetInteger() || originalRTReflections != r_rtReflections.GetInteger() || originalRTAO != r_rtao.GetInteger() || originalHDROutput != r_hdrOutput.GetInteger() || originalRTShadowSoftness != r_rtShadowsLightRadius.GetFloat() ||
+			originalRTShadows != r_rtShadows.GetInteger() || originalRTReflections != r_rtReflections.GetInteger() || originalRTAO != r_rtao.GetInteger() || originalRTGI != r_rtgi.GetInteger() || originalHDROutput != r_hdrOutput.GetInteger() || originalRTShadowSoftness != r_rtShadowsLightRadius.GetFloat() ||
 			originalVolumetricFog != r_volumetricFog.GetInteger() || originalVolumetricFogDensity != r_volumetricFogDensity.GetFloat() ||
 			originalAmbientDust != r_ambientDust.GetInteger() || originalSoftParticles != r_softParticles.GetInteger() ||
 			originalParticleTint != r_particleEnvTint.GetFloat() ||

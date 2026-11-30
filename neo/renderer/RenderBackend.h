@@ -46,6 +46,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "Passes/ParallaxHeightPass.h"
 #include "Passes/RTReflectionsPass.h"
 #include "Passes/RTAOPass.h"
+#include "Passes/RTGIPass.h"
 
 #include "PipelineCache.h"
 
@@ -180,6 +181,8 @@ private:
 	void                PrepareTranslucents( const viewDef_t* _viewDef );
 	void				DrawAmbientDust( const viewDef_t* _viewDef, bool afterResolve );
 	void				DrawRTReflections( const viewDef_t* _viewDef );
+	void				DrawRTGI( const viewDef_t* _viewDef );
+	int					GatherRTLights( const viewDef_t* _viewDef, idList<RTReflectionLight>& lights );
 
 	void				SetupInteractionStage( const shaderStage_t* surfaceStage, const float* surfaceRegs, const float lightColor[4],
 			idVec4 matrix[2], float color[4] );
@@ -426,9 +429,15 @@ private:
 	float							rtReflectionsFadeRoughness;	// ambient pass: probe specular gives way to them below it; 0 = off
 	RTReflectionsPass*				rtReflectionsPass;
 	RTAOPass*						rtaoPass;
+	RTGIPass*						rtgiPass;
 public:
 	bool							rtaoActive;				// fork: this view's ambient occlusion is ray traced, not SSAO
 	int								rtaoLastFrame = -1;		// fork: tr.frameCount of the last view RTAO traced, for rtStatus
+	bool							rtgiActive = false;		// fork: this view refreshed light grid probes by rays
+	int								rtgiLastFrame = -1;		// fork: for rtStatus, the last refresh: its frame, probes, areas and light stages
+	int								rtgiLastProbes = 0;
+	int								rtgiLastAreas = 0;
+	int								rtgiLastLights = 0;
 	// fork: the last reflection pass's lights (view lights and lights out of view) and light stage dispatches, for rtStatus
 	int								rtReflectionsViewLights = 0;
 	int								rtReflectionsExtraLights = 0;

@@ -1377,6 +1377,7 @@ public:
 			SYSTEM_FIELD_RT_SHADOW_SOFTNESS,
 			SYSTEM_FIELD_RT_REFLECTIONS,	// fork: ray traced reflections
 			SYSTEM_FIELD_RT_AO,				// fork: ray traced ambient occlusion
+			SYSTEM_FIELD_RT_GI,				// fork: ray traced light grid (bounced light)
 			SYSTEM_FIELD_VOLUMETRIC_FOG,	// fork: lit volumetric fog
 			SYSTEM_FIELD_AMBIENT_DUST,		// fork: dust motes lit by the fog
 			SYSTEM_FIELD_SOFT_PARTICLES,	// fork: particles fade into geometry
@@ -1437,6 +1438,7 @@ public:
 		int originalRTShadows;
 		int originalRTReflections;
 		int originalRTAO;
+		int originalRTGI;
 		int originalHDROutput;
 		float originalRTShadowSoftness;
 		int originalVolumetricFog;

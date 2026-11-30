@@ -61,4 +61,7 @@ compile_shaders_all_platforms(
         ${CMAKE_CURRENT_SOURCE_DIR}/builtin/rt/rt_tables.inc.hlsl
         ${CMAKE_CURRENT_SOURCE_DIR}/builtin/rt/ao_trace.cs.hlsl ${CMAKE_CURRENT_SOURCE_DIR}/builtin/rt/ao_filter.cs.hlsl
         ${CMAKE_CURRENT_SOURCE_DIR}/builtin/rt/ao_common.inc.hlsl
+        ${CMAKE_CURRENT_SOURCE_DIR}/builtin/rt/gi_copy.cs.hlsl ${CMAKE_CURRENT_SOURCE_DIR}/builtin/rt/gi_trace.cs.hlsl
+        ${CMAKE_CURRENT_SOURCE_DIR}/builtin/rt/gi_light.cs.hlsl ${CMAKE_CURRENT_SOURCE_DIR}/builtin/rt/gi_integrate.cs.hlsl
+        ${CMAKE_CURRENT_SOURCE_DIR}/builtin/rt/gi_common.inc.hlsl
 )

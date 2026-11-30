@@ -607,6 +607,15 @@ void R_AddSingleModel( viewEntity_t* vEntity )
 	{
 		vEntity->rtShadowModel = model;
 	}
+	// the same kind of model whose only bar is that it casts no shadow: reflections and ambient
+	// occlusion still see it, through RT_MASK_REFLECTION_ONLY instances that shadow rays skip
+	vEntity->rtReflectionModel = NULL;
+	if( vEntity->rtShadowModel == NULL && model == renderEntity->hModel && model->IsDynamicModel() == DM_STATIC && !renderEntity->weaponDepthHack &&
+			renderEntity->modelDepthHack == 0.0f && renderEntity->customSkin == NULL && renderEntity->customShader == NULL &&
+			renderEntity->suppressShadowInViewID == 0 && renderEntity->joints == NULL )
+	{
+		vEntity->rtReflectionModel = model;
+	}
 
 	memcpy( vEntity->modelMatrix, entityDef->modelMatrix, sizeof( vEntity->modelMatrix ) );
 	R_MatrixMultiply( entityDef->modelMatrix, viewDef->worldSpace.modelViewMatrix, vEntity->modelViewMatrix );

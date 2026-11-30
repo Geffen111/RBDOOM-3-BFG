@@ -22,7 +22,8 @@ The upstream readme follows unchanged after this section.
 | Crouch options | Toggle crouch and gamepad B-button crouch, in Controls. |
 | Parallax occlusion mapping | Working on DX12, with height maps derived from normal maps. Vulkan compiled but not yet tested. |
 | Specular anti-aliasing | Working on DX12 and Vulkan, on by default: highlights on fine bumps shimmer less. |
-| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, ray-traced reflections, ray-traced ambient occlusion, HDR output, volumetric fog, ambient dust, soft particles, particle lighting, parallax mapping and specular anti-aliasing are in System Options. Corpses is in Game Options. Toggle Crouch and Gamepad B Button Crouch are in Controls. |
+| Ray-traced light grid (GI) | First version on DX12: the baked light grid's probes are refreshed by rays at run time, so bounced light follows lights, doors and glowing screens that change. |
+| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, ray-traced reflections, ray-traced ambient occlusion, ray-traced GI, HDR output, volumetric fog, ambient dust, soft particles, particle lighting, parallax mapping and specular anti-aliasing are in System Options. Corpses is in Game Options. Toggle Crouch and Gamepad B Button Crouch are in Controls. |
 | Ray-traced reflections | First version on DX12: glossy surfaces reflect the level, lit by the view's lights. Best with Ray Reconstruction. |
 
 ## Per-object motion vectors (2026-11-29)
@@ -252,7 +253,7 @@ Lights out of view and the hit distance for Ray Reconstruction were tested in th
 
 Unlike SSAO, it sees what is off screen and behind other surfaces: the inside of floor grates, corners whose second wall is out of view, the floor under a character. The ray-traced scene is the one the shadows and reflections use, including the surfaces that cast no ray-traced shadow. To have it ready, the scene is now built before the ambient pass instead of after it. The player's own body is not in it (its shadow is suppressed in the player's view by default), so standing near something does not darken it.
 
-Not seen by the rays: entities spawned with `noshadows`, which are kept out of the ray-traced scene altogether (this also applies to the reflections), and translucent surfaces. Vulkan uses SSAO.
+Not seen by the rays: translucent surfaces. Entities that cast no shadow (spawned with `noshadows` or `noselfshadow`, or with their shadow suppressed for a light, such as a lamp model) are in the ray-traced scene for ambient occlusion and reflections only, in the part shadow rays skip; `rtStatus` counts them. Vulkan uses SSAO.
 
 | Cvar | Default | Purpose |
 |------|---------|---------|
@@ -264,6 +265,40 @@ Not seen by the rays: entities spawned with `noshadows`, which are kept out of t
 | `r_rtaoFilterDepth` | `0.05` | How different in depth a neighbour may be, as a fraction of the distance, and still be blurred with |
 
 Tested on alphalabs1 on the RTX 5090. With interactions off (`r_skipInteractions 1`, ambient light only), dividing by the image without any ambient occlusion gives the occlusion alone: a scanline across the corridor floor reads 1.0 in the middle and 0.63 to 0.85 towards the walls, and the grates and the zombie's feet darken. SSAO darkens the normal-mapped bumps more and the corners less. In the lit scene the difference is subtle, because the ambient light is a small part of the corridor's light. Frame-to-frame change in a still view is the same as SSAO under Ray Reconstruction; under TAA a little speckle remains in dark areas. Cost at 3840x2160 with DLSS Quality and Ray Reconstruction, ray-traced shadows, reflections and fog on (two runs of 230 frames each): SSAO 0.14 ms, ray-traced ambient occlusion 0.26 ms with 1 ray, 0.36 ms with 2, 0.57 ms with 4. `rtStatus` reports whether it is in use.
+
+## Ray-traced light grid (bounced light)
+
+`r_rtgi 1`, or "Ray Traced GI" in System Options (DX12, a GPU with DXR 1.1). RBDOOM's ambient light comes from a light grid baked into each area: probes a grid step apart (`_rbdoom_global_illumination_data.pk4`), each holding the light it receives from every direction, baked from the level as the bake saw it. So the bounced light never changes: a lamp that goes out, a door that opens or the flashlight leaves the ambient light as it was. With `r_rtgi` the probes are traced again while you play (`neo/renderer/Passes/RTGIPass.cpp`, `builtin/rt/gi_*.cs.hlsl`), in the pattern of NVIDIA's DDGI on RBDOOM's own grid:
+
+1. **Copy.** The first time an area is traced, its baked atlas is copied into a runtime atlas with the same layout, which the ambient pass then reads instead (`ambient_lightgrid_IBL` is unchanged). Probes not traced yet keep their baked light.
+2. **Trace.** Each frame a budget of probes (`r_rtgiProbesPerFrame`, 256) from the areas the view's surfaces use, an equal share per area, nearest first and round robin within each, sends `r_rtgiRays` rays (64) over the whole sphere. The pattern is turned at random each frame. A hit keeps what its material gives off (screens, lit panels) plus the light the grid already lends it, so light keeps bouncing from update to update (`r_rtgiBounce`). A ray that hits the back of a surface means the probe sits in a wall: if a quarter of them do, the probe is stored black, which the ambient shader skips, as it skips the bake's probes in walls.
+3. **Light.** The hits are lit by the same light stages as the reflection hits (the view's lights, then the nearest lights out of view), with Doom 3's light model and a shadow ray each.
+4. **Integrate.** Each probe's rays become the irradiance of each texel of its octahedral tile and are blended with what was there (`r_rtgiHysteresis`, 0.85 kept per update).
+
+| Cvar | Default | Purpose |
+|------|---------|---------|
+| `r_rtgi` | `0` | Trace the light grid at run time |
+| `r_rtgiProbesPerFrame` | `256` | Probes traced each frame, shared over the areas in view |
+| `r_rtgiRays` | `64` | Rays per probe update (up to 256) |
+| `r_rtgiHysteresis` | `0.85` | How much of a probe's old light each update keeps; higher is steadier, slower to follow changes |
+| `r_rtgiBounce` | `1` | How much of the grid's own light a hit passes on; 0 = one bounce only |
+| `r_rtgiIntensity` | `1` | Scales the traced light |
+| `r_rtgiDistance` | `2048` | How far a probe's rays look |
+| `r_rtgiShadows` | `1` | Shadow rays from the hits to the lights |
+| `r_rtgiDebug` | `0` | 1 = probes show what their rays found (red backs of surfaces, green hits, blue misses), 2 = new light only, not blended |
+
+Tested on alphalabs1 on the RTX 5090, with interactions off (`r_skipInteractions 1`, ambient light only):
+
+- **Unchanged level:** the traced grid comes out close to the bake. In engine screenshots its mean colour is 15.0 / 17.4 / 18.9 against 15.3 / 18.1 / 19.2, and it is slightly warmer where an orange alarm light bounces.
+- **A red point light** spawned in the corridor (`testPointLight 400 _color "1 0.1 0.05"`): the ambient light turns red round it (mean red 25.7 against 16.2), and the baked grid, as expected, does not change.
+- **Stability:** frame-to-frame change in a still view is the same as with the baked grid.
+- **Cost:** 0.13 ms per frame for the default budget (it depends on the probe count, not the resolution).
+
+Limits:
+- Only areas that have a baked grid are traced; without the bake there is nothing to copy the layout from.
+- Hits are lit by the view's lights and the nearest few out of view (`r_rtReflectionsExtraLights`), so light from far lamps reaches them only through the grid's earlier bounces.
+- The grid is about a metre per probe, so the bounced light is soft; it does not replace the direct light or the ambient occlusion.
+- Vulkan keeps the baked grid.
 
 ## HDR output
 
