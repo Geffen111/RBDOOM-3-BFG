@@ -7401,8 +7401,15 @@ void idRenderBackend::CopyRender( const void* data )
 		// DLSS upscales (_currentRender is a 3D render target), so scale the copy to the target's
 		// size. Copying at window size clipped it to the top left of the target, and full screen
 		// effects such as the double vision of a hit showed a magnified block of the screen.
-		const float scaleX = float( target->GetWidth() ) / float( Max( renderSystem->GetWidth(), 1 ) );
-		const float scaleY = float( target->GetHeight() ) / float( Max( renderSystem->GetHeight(), 1 ) );
+		// _accum is a fixed 512x512 image that the hell time and berserk effects squeeze the whole
+		// screen into (a 512x512 crop), so its copy keeps the size it asks for.
+		float scaleX = 1.0f;
+		float scaleY = 1.0f;
+		if( target != globalFramebuffers.accumFBO )
+		{
+			scaleX = float( target->GetWidth() ) / float( Max( renderSystem->GetWidth(), 1 ) );
+			scaleY = float( target->GetHeight() ) / float( Max( renderSystem->GetHeight(), 1 ) );
+		}
 		blitParms.targetViewport = nvrhi::Viewport( cmd->imageWidth * scaleX, cmd->imageHeight * scaleY );
 		commonPasses.BlitTexture( commandList, blitParms, &bindingCache );
 

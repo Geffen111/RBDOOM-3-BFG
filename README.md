@@ -121,7 +121,9 @@ Doom 3 is light enough that rendering the scene at 4K takes under 2 ms on this c
 
 Effects that copy the screen after the 3D view, such as the brief double vision when the player is hit, copy it into `_currentRender`. That image is a 3D render target, so it is smaller than the window while DLSS upscales. The copy used to be made at window size and was clipped to the top-left two thirds of the target, so a hit flashed a magnified block of the screen for a few frames. It is now scaled to the target (`idRenderBackend::CopyRender`). Checked with hits at 3840x2160 in DLSS Quality, with and without Ray Reconstruction and fog, against TAA.
 
-Not done yet: Vulkan, and checking the berserk and hell-time screen effects, which take the same copy path.
+The hell time, berserk and invulnerability effects also squeeze the whole screen into `_accum`, a fixed 512x512 image. The first version of that scaling shrank this copy too, by 512 over the window size (to a third of its width and about half its height at 1600x900, with or without DLSS), and the effects showed a small copy of the screen in a corner. `_accum` now keeps its own size. Checked with `g_testHelltimeFX 0`, `1` and `2` in TAA, DLSS Quality and DLSS Quality with Ray Reconstruction: the effects look the same in all three and line up with the view.
+
+Not done yet: Vulkan.
 
 ## DLSS Ray Reconstruction
 
