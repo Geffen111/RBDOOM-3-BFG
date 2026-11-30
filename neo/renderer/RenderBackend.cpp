@@ -1286,7 +1286,7 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 		globalImages->brdfLutImage->Bind();
 
 		GL_SelectTexture( INTERACTION_TEXUNIT_PROJECTION );
-		if( !r_useSSAO.GetBool() || ( viewDef->renderView.rdflags & ( RDF_NOAMBIENT | RDF_IRRADIANCE ) ) )
+		if( !( r_useSSAO.GetBool() || rtaoActive ) || ( viewDef->renderView.rdflags & ( RDF_NOAMBIENT | RDF_IRRADIANCE ) ) )
 		{
 			globalImages->whiteImage->Bind();
 		}
@@ -1366,7 +1366,7 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 		globalImages->brdfLutImage->Bind();
 
 		GL_SelectTexture( INTERACTION_TEXUNIT_PROJECTION );
-		if( !r_useSSAO.GetBool() || ( viewDef->renderView.rdflags & ( RDF_NOAMBIENT | RDF_IRRADIANCE ) ) )
+		if( !( r_useSSAO.GetBool() || rtaoActive ) || ( viewDef->renderView.rdflags & ( RDF_NOAMBIENT | RDF_IRRADIANCE ) ) )
 		{
 			globalImages->whiteImage->Bind();
 		}
@@ -2414,7 +2414,7 @@ void idRenderBackend::AmbientPass( const drawSurf_t* const* drawSurfs, int numDr
 	{
 		rrGuidesWritten = false;
 	}
-	fillingRRGuides = fillGbuffer && ( R_UseDLSSRayReconstruction() || R_UseRTReflections() ) && !viewDef->isSubview && !( viewDef->renderView.rdflags & RDF_IRRADIANCE );
+	fillingRRGuides = fillGbuffer && ( R_UseDLSSRayReconstruction() || R_UseRTReflections() || R_UseRTAO() ) && !viewDef->isSubview && !( viewDef->renderView.rdflags & RDF_IRRADIANCE );
 	if( fillingRRGuides )
 	{
 		commandList->clearTextureFloat( globalImages->rrNormalRoughnessImage->GetTextureHandle(), nvrhi::AllSubresources, nvrhi::Color( 0.0f ) );
@@ -2423,7 +2423,7 @@ void idRenderBackend::AmbientPass( const drawSurf_t* const* drawSurfs, int numDr
 	}
 
 	// RB: TODO remove this
-	if( !fillGbuffer && r_useSSAO.GetBool() && r_ssaoDebug.GetBool() )
+	if( !fillGbuffer && ( r_useSSAO.GetBool() || rtaoActive ) && r_ssaoDebug.GetBool() )
 	{
 		GL_State( GLS_DEPTHMASK | GLS_DEPTHFUNC_ALWAYS | GLS_CULL_TWOSIDED );
 
@@ -6775,15 +6775,62 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 	}
 
 	//-------------------------------------------------
-	// build hierarchical depth buffer and SSAO render target
+	// ray traced shadows, reflections and ambient occlusion: build the scene first, so the ambient
+	// occlusion can trace it and the shadow atlas can leave its casters out
 	//-------------------------------------------------
-	if( r_useNewSsaoPass.GetBool() )
+	rtShadowsActive = false;
+	rtReflectionsActive = false;
+	rtaoActive = false;
+	const bool rtShadowsWanted = is3D && R_UseRayTracedShadows() && _viewDef->viewLights != NULL;
+	const bool rtReflectionsWanted = is3D && rrGuidesWritten && rtReflectionsPass != nullptr && R_UseRTReflections();
+	const bool rtaoWanted = is3D && rrGuidesWritten && rtaoPass != nullptr && R_UseRTAO() && !_viewDef->isSubview &&
+							!( _viewDef->renderView.rdflags & RDF_NOAMBIENT );
+	bool rtSceneBuilt = false;
+	if( ( rtShadowsWanted || rtReflectionsWanted || rtaoWanted ) && !( _viewDef->renderView.rdflags & RDF_IRRADIANCE ) )
 	{
-		DrawScreenSpaceAmbientOcclusion2( _viewDef );
+		OPTICK_GPU_EVENT( "Build_RTShadowScene" );
+		renderLog.OpenBlock( "Build_RTShadowScene", colorYellow );
+		// the ambient occlusion wants every drawn surface too, not only the shadow casters
+		rtSceneBuilt = rtScene->Update( commandList, _viewDef, rtReflectionsWanted || rtaoWanted );
+		rtShadowsActive = rtSceneBuilt && rtShadowsWanted;
+		rtReflectionsActive = rtSceneBuilt && rtReflectionsWanted && rtScene->HasHitTables();
+		renderLog.CloseBlock();
+
+		// the skinning dispatches replaced the command list's graphics state: make the next draw set it again
+		currentPipeline = nullptr;
 	}
-	else
+
+	//-------------------------------------------------
+	// build hierarchical depth buffer and SSAO render target, or trace the ambient occlusion
+	//-------------------------------------------------
+	nvrhi::ITexture* rtaoColor;
+	nvrhi::ITexture* rtaoDepth;
+	if( rtaoWanted && rtSceneBuilt && rtScene->HasHitTables() && MainViewTargets( _viewDef, &rtaoColor, &rtaoDepth ) )
 	{
-		DrawScreenSpaceAmbientOcclusion( _viewDef );
+		OPTICK_GPU_EVENT( "Render_RTAO" );
+		renderLog.OpenMainBlock( MRB_SSAO_PASS );
+		renderLog.OpenBlock( "Render_RTAO", colorBlue );
+		rtaoActive = rtaoPass->Render( commandList, _viewDef, rtScene, rtaoDepth, globalImages->rrNormalRoughnessImage->GetTextureHandle(),
+									   globalImages->ambientOcclusionImage[0]->GetTextureHandle(), uint32_t( tr.frameCount ) );
+		if( rtaoActive )
+		{
+			rtaoLastFrame = tr.frameCount;
+		}
+		renderLog.CloseBlock();
+		renderLog.CloseMainBlock();
+		currentPipeline = nullptr;
+	}
+
+	if( !rtaoActive )
+	{
+		if( r_useNewSsaoPass.GetBool() )
+		{
+			DrawScreenSpaceAmbientOcclusion2( _viewDef );
+		}
+		else
+		{
+			DrawScreenSpaceAmbientOcclusion( _viewDef );
+		}
 	}
 
 	//-------------------------------------------------
@@ -6799,26 +6846,6 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 		OPTICK_GPU_EVENT( "Render_AmbientPass" );
 
 		AmbientPass( drawSurfs, numDrawSurfs, false );
-	}
-
-	//-------------------------------------------------
-	// ray traced shadows: build the scene first, so the shadow atlas can leave its casters out
-	//-------------------------------------------------
-	rtShadowsActive = false;
-	rtReflectionsActive = false;
-	const bool rtShadowsWanted = is3D && R_UseRayTracedShadows() && _viewDef->viewLights != NULL;
-	const bool rtReflectionsWanted = is3D && rrGuidesWritten && rtReflectionsPass != nullptr && R_UseRTReflections();
-	if( ( rtShadowsWanted || rtReflectionsWanted ) && !( _viewDef->renderView.rdflags & RDF_IRRADIANCE ) )
-	{
-		OPTICK_GPU_EVENT( "Build_RTShadowScene" );
-		renderLog.OpenBlock( "Build_RTShadowScene", colorYellow );
-		const bool built = rtScene->Update( commandList, _viewDef, rtReflectionsWanted );
-		rtShadowsActive = built && rtShadowsWanted;
-		rtReflectionsActive = built && rtReflectionsWanted && rtScene->HasHitTables();
-		renderLog.CloseBlock();
-
-		// the skinning dispatches replaced the command list's graphics state: make the next draw set it again
-		currentPipeline = nullptr;
 	}
 
 	//-------------------------------------------------

@@ -45,6 +45,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "Passes/VolumetricFogPass.h"
 #include "Passes/ParallaxHeightPass.h"
 #include "Passes/RTReflectionsPass.h"
+#include "Passes/RTAOPass.h"
 
 #include "PipelineCache.h"
 
@@ -424,7 +425,10 @@ private:
 	bool							rtReflectionsActive;	// this view's scene has the reflection geometry and hit tables
 	float							rtReflectionsFadeRoughness;	// ambient pass: probe specular gives way to them below it; 0 = off
 	RTReflectionsPass*				rtReflectionsPass;
+	RTAOPass*						rtaoPass;
 public:
+	bool							rtaoActive;				// fork: this view's ambient occlusion is ray traced, not SSAO
+	int								rtaoLastFrame = -1;		// fork: tr.frameCount of the last view RTAO traced, for rtStatus
 	// fork: the last reflection pass's lights (view lights and lights out of view) and light stage dispatches, for rtStatus
 	int								rtReflectionsViewLights = 0;
 	int								rtReflectionsExtraLights = 0;

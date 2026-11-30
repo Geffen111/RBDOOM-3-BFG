@@ -1403,6 +1403,7 @@ bool R_UseDLSSUpscaling();
 bool R_UseDLSSRayReconstruction();
 bool R_UseRayTracedShadows();
 bool R_UseRTReflections();
+bool R_UseRTAO();
 float R_RTReflectionsMaxRoughness();
 void R_GetRenderTargetSize( int& width, int& height );
 int R_GetTAAJitterPhases( const viewDef_t* viewDef );

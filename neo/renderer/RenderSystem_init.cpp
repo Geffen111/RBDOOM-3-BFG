@@ -451,6 +451,20 @@ bool R_UseRTReflections()
 	return r_rtReflections.GetBool() && backEnd.GetRayTracingScene() != nullptr && backEnd.GetRayTracingScene()->IsSupported();
 }
 
+/*
+=================
+R_UseRTAO
+
+fork: ray traced ambient occlusion in place of SSAO. It traces from the Ray Reconstruction guide
+normals, which the geometry buffer pass writes for it with or without Ray Reconstruction
+=================
+*/
+bool R_UseRTAO()
+{
+	extern idCVar r_rtao;
+	return r_rtao.GetBool() && backEnd.GetRayTracingScene() != nullptr && backEnd.GetRayTracingScene()->IsSupported();
+}
+
 float R_RTReflectionsMaxRoughness()
 {
 	return R_UseDLSSRayReconstruction() ? r_rtReflectionsMaxRoughness.GetFloat() : Min( r_rtReflectionsMaxRoughness.GetFloat(), r_rtReflectionsMaxRoughnessNoRR.GetFloat() );
@@ -1848,6 +1862,10 @@ static void R_RTStatus_f( const idCmdArgs& args )
 		common->Printf( "skinned surfaces  : %d casting, %d kept in shadow maps for the entity, %d for the material\n", scene->skinnedSeen,
 						scene->skinnedRejectedEntity, scene->skinnedRejectedMaterial );
 		common->Printf( "skinned BLASes    : %d kept as they were, %d refitted, %d built\n", scene->skinnedKept, scene->skinnedRefit, scene->skinnedBuilt );
+	}
+	if( R_UseRTAO() )
+	{
+		common->Printf( "ambient occlusion : %s\n", ( backEnd.rtaoLastFrame >= 0 && tr.frameCount - backEnd.rtaoLastFrame <= 2 ) ? "ray traced" : "on, but no recent view traced it (SSAO or none)" );
 	}
 	if( R_UseRTReflections() )
 	{

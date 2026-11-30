@@ -242,6 +242,28 @@ Tested on alphalabs1 on the RTX 5090. Cost at 3840x2160 with DLSS Quality and Ra
 
 Lights out of view and the hit distance for Ray Reconstruction were tested in the same corridor. With a light spawned behind the camera, `rtStatus` reports 7 lights out of view lighting reflection hits (8 at most); the reflected light (`r_rtReflectionsDebug 2`, TAA) changes where rays point back at them, here mostly along the near wall. With the hit distance, Ray Reconstruction's still image changes a little (crisper highlights on the wall panels); a sideways strafe looked clean with and without it, as the reflections in this rough corridor are faint. Cost at 3840x2160 (same settings, two runs each): 8 lights out of view +0.21 ms (4.98 to 5.20 ms), the hit distance +0.02 ms.
 
+## Ray-traced ambient occlusion
+
+`r_rtao 1`, or "Ray Traced Ambient Occlusion" in System Options (DX12, a GPU with DXR 1.1). It takes the place of SSAO. Like SSAO it darkens only the ambient light (the light grid and probes), never the direct light of Doom 3's lamps. Two compute passes run after the geometry buffer pass and before the ambient pass, and write the same ambient occlusion target SSAO writes, so the ambient shaders are unchanged (`neo/renderer/Passes/RTAOPass.cpp`, `builtin/rt/ao_*.cs.hlsl`):
+
+1. **Trace.** Each pixel traces `r_rtaoSamples` short rays (2) into the ray-traced scene, spread over the hemisphere around the Ray Reconstruction guide normal (cosine weighted, a low-discrepancy pattern turned per pixel and per frame). A hit closer than `r_rtaoRadius` (48 units, about 1.2 m) occludes, and the closer the hit, the more: 1 - (distance / radius)². Rays leave from just above the surface's real plane taken from the depth buffer. Alpha-tested surfaces are tested against their texture, so grates occlude only where they are solid. The weapon is skipped, as its depth is compressed.
+2. **Filter.** A depth- and normal-aware blur (`r_rtaoFilter`, 2 pixels) that does not mix surfaces across edges. `r_rtaoPower` is applied after it. TAA or Ray Reconstruction average what is left, since the pattern changes every frame.
+
+Unlike SSAO, it sees what is off screen and behind other surfaces: the inside of floor grates, corners whose second wall is out of view, the floor under a character. The ray-traced scene is the one the shadows and reflections use, including the surfaces that cast no ray-traced shadow. To have it ready, the scene is now built before the ambient pass instead of after it. The player's own body is not in it (its shadow is suppressed in the player's view by default), so standing near something does not darken it.
+
+Not seen by the rays: entities spawned with `noshadows`, which are kept out of the ray-traced scene altogether (this also applies to the reflections), and translucent surfaces. Vulkan uses SSAO.
+
+| Cvar | Default | Purpose |
+|------|---------|---------|
+| `r_rtao` | `0` | Ray-traced ambient occlusion in place of SSAO |
+| `r_rtaoRadius` | `48` | How far a ray looks, in game units |
+| `r_rtaoSamples` | `2` | Rays per pixel and frame |
+| `r_rtaoPower` | `1` | Strength: the occlusion is raised to this power |
+| `r_rtaoFilter` | `2` | Blur radius in pixels; 0 = none |
+| `r_rtaoFilterDepth` | `0.05` | How different in depth a neighbour may be, as a fraction of the distance, and still be blurred with |
+
+Tested on alphalabs1 on the RTX 5090. With interactions off (`r_skipInteractions 1`, ambient light only), dividing by the image without any ambient occlusion gives the occlusion alone: a scanline across the corridor floor reads 1.0 in the middle and 0.63 to 0.85 towards the walls, and the grates and the zombie's feet darken. SSAO darkens the normal-mapped bumps more and the corners less. In the lit scene the difference is subtle, because the ambient light is a small part of the corridor's light. Frame-to-frame change in a still view is the same as SSAO under Ray Reconstruction; under TAA a little speckle remains in dark areas. Cost at 3840x2160 with DLSS Quality and Ray Reconstruction, ray-traced shadows, reflections and fog on (two runs of 230 frames each): SSAO 0.14 ms, ray-traced ambient occlusion 0.26 ms with 1 ray, 0.36 ms with 2, 0.57 ms with 4. `rtStatus` reports whether it is in use.
+
 ## Volumetric lighting and fog
 
 `r_volumetricFog 1` fills the air with a thin haze that every light lights, so lamps glow, light falls in shafts and the flashlight shows its cone. Walls, props and characters shadow the haze through the shadow map atlas, and also through shadow rays when `r_rtShadows 1` is on, because ray tracing leaves its casters out of the atlas. It works without DLSS and ray tracing.
