@@ -74,6 +74,7 @@ struct renderParmSet9_t
 	float4 rpCascadeDistances;
 
 	float4 rpParallax;
+	float4 rpSpecularAA;
 };
 
 #if USE_PUSH_CONSTANTS

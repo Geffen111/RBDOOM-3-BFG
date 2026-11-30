@@ -1382,6 +1382,7 @@ public:
 			SYSTEM_FIELD_SOFT_PARTICLES,	// fork: particles fade into geometry
 			SYSTEM_FIELD_PARTICLE_TINT,		// fork: particles take on the colour of the light round them
 			SYSTEM_FIELD_PARALLAX,			// fork: parallax occlusion mapping
+			SYSTEM_FIELD_SPECULAR_AA,		// fork: specular anti-aliasing
 			// RB begin
 			SYSTEM_FIELD_RENDERMODE,
 			SYSTEM_FIELD_AMBIENT_BRIGHTNESS,
@@ -1445,6 +1446,7 @@ public:
 		float originalParticleTint;
 		int originalParallax;
 		float originalParallaxScale;
+		float originalSpecularAA;
 
 		idList<vidMode_t>			modeList;
 	};

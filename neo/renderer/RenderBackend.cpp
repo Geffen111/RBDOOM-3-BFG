@@ -1097,6 +1097,9 @@ idCVar r_parallaxDepth( "r_parallaxDepth", "0.03", CVAR_RENDERER | CVAR_FLOAT | 
 idCVar r_parallaxSteps( "r_parallaxSteps", "32", CVAR_RENDERER | CVAR_INTEGER, "most parallax occlusion ray steps, used at grazing angles", 1, 64 );
 idCVar r_parallaxDerivedScale( "r_parallaxDerivedScale", "0.5", CVAR_RENDERER | CVAR_FLOAT | CVAR_ARCHIVE, "depth of height maps derived from normal maps, relative to the relief the normal map implies", 0.0f, 4.0f );
 idCVar r_parallaxDebug( "r_parallaxDebug", "0", CVAR_RENDERER | CVAR_BOOL, "show parallax height maps instead of the lit surfaces (shadow mapped lights only)" );
+// fork: specular anti-aliasing in the interaction and ambient (IBL) shaders
+idCVar r_specularAA( "r_specularAA", "1", CVAR_RENDERER | CVAR_FLOAT | CVAR_ARCHIVE, "specular anti-aliasing: widens a highlight where the surface's normal varies more within a pixel than the highlight is wide, so fine bumps stop shimmering. Scales the widening; 0 = off", 0.0f, 4.0f );
+idCVar r_specularAAMax( "r_specularAAMax", "0.18", CVAR_RENDERER | CVAR_FLOAT, "the most specular anti-aliasing may add to GGX alpha squared", 0.0f, 1.0f );
 idCVar r_parallaxMinSteps( "r_parallaxMinSteps", "8", CVAR_RENDERER | CVAR_INTEGER, "fewest parallax occlusion ray steps, used looking straight at a surface", 1, 64 );
 const int INTERACTION_TEXUNIT_SPECULAR_CUBE1 = 8;
 const int INTERACTION_TEXUNIT_SPECULAR_CUBE2 = 9;
@@ -1779,6 +1782,12 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 		const idVec4 parallax( depth, float( r_parallaxSteps.GetInteger() ), float( Min( r_parallaxMinSteps.GetInteger(), r_parallaxSteps.GetInteger() ) ), derived );
 		SetFragmentParm( RENDERPARM_PARALLAX, parallax.ToFloatPtr() );
 		currentParallaxTexture = heightTexture;
+	}
+
+	// fork: specular anti-aliasing
+	{
+		const idVec4 specularAA( r_specularAA.GetFloat(), r_specularAAMax.GetFloat(), 0.0f, 0.0f );
+		SetFragmentParm( RENDERPARM_SPECULAR_AA, specularAA.ToFloatPtr() );
 	}
 
 	// fork: the DLSS Ray Reconstruction geometry buffer draws with the ambient IBL setup above, so it

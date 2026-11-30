@@ -629,14 +629,8 @@ void main( PS_IN fragment, out PS_OUT result )
 	float3 specularColor = specMapSRGB.rgb; // RB: should be linear but it looks too flat
 #endif
 
-#if 0
-	// specular AA - https://yusuketokuyoshi.com/papers/2021/Tokuyoshi2021SAA.pdf
-
-	//roughness = IsotropicNDFFiltering( localNormal, roughness * roughness );
-
-	float r2 = roughness * roughness;
-	roughness = AxisAlignedNDFFiltering( halfAngleVector, float2( r2, r2 ) ).x;
-#endif
+	// fork: specular anti-aliasing - https://yusuketokuyoshi.com/papers/2021/Tokuyoshi2021SAA.pdf
+	roughness = SpecularAntiAliasing( halfAngleVector, localNormal, roughness, pc.rpSpecularAA.xy );
 
 
 	// RB FIXME or not: compensate r_lightScale 3 and the division of Pi

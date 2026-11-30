@@ -21,7 +21,8 @@ The upstream readme follows unchanged after this section.
 | Persistent corpses | Working. Ragdolled demons can stay instead of burning away, up to a cap. |
 | Crouch options | Toggle crouch and gamepad B-button crouch, in Controls. |
 | Parallax occlusion mapping | Working on DX12, with height maps derived from normal maps. Vulkan compiled but not yet tested. |
-| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, ray-traced reflections, volumetric fog, ambient dust, soft particles, particle lighting and parallax mapping are in System Options. Corpses is in Game Options. Toggle Crouch and Gamepad B Button Crouch are in Controls. |
+| Specular anti-aliasing | Working on DX12 and Vulkan, on by default: highlights on fine bumps shimmer less. |
+| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, ray-traced reflections, ray-traced ambient occlusion, HDR output, volumetric fog, ambient dust, soft particles, particle lighting, parallax mapping and specular anti-aliasing are in System Options. Corpses is in Game Options. Toggle Crouch and Gamepad B Button Crouch are in Controls. |
 | Ray-traced reflections | First version on DX12: glossy surfaces reflect the level, lit by the view's lights. Best with Ray Reconstruction. |
 
 ## Per-object motion vectors (2026-11-29)
@@ -406,6 +407,28 @@ Decals and other blended surfaces are left flat so they do not slide over the su
 Tested on alphalabs1 with the HD texture mod on the RTX 5090: 297 world materials derive height maps. The sign of the normal maps' y slope was checked by measuring the curl of the slope field, which is lower with the sign the engine decodes on all 12 maps tested. Cost at 3840x2160: corridor 2.41 to 2.90 ms per frame, close-up 2.15 to 2.38 ms.
 
 Limits: a normal map cannot record a sudden step in height, so a feature lying across another (a bar over pipes) inherits its curves and looks wavy at grazing angles. There is no depth write or self-shadowing, so shadows, SSAO and ray tracing still see the flat surface.
+
+## Specular anti-aliasing
+
+A pixel on a finely bumped, shiny surface (grating, panel seams, metal trim) covers many slightly different surface angles. With a sharp highlight, the one angle the pixel samples catches the light in one frame and misses it in the next, so the highlight sparkles and crawls as the view moves. DLSS and TAA can't fully settle it because the flicker is in the shading itself.
+
+`r_specularAA` (on by default, and "Specular Anti-Aliasing" in System Options: Disabled, Normal, Strong) follows Tokuyoshi and Kaplanyan, "Stable Geometric Specular Antialiasing with Projected-Space NDF Filtering" (2021). It measures, with screen-space derivatives, how far the half vector moves relative to the bump-mapped normal across the pixel, and adds that spread to the GGX lobe's width. So the pixel shows the highlight's average instead of a random sample of it. The light interactions use the half vector against the shading normal, which counts both the normal map's detail and the surface's own curvature. The image-based ambient light, which has no single half vector, uses the spread of the world-space normal. The ray-traced reflection fade keeps the material's own roughness, so the reflections and the probe still hand over where they did. It needs no texture changes. Upstream had a disabled stub of the same filter in `interactionSM.ps.hlsl`, which assigned alpha squared to the perceptual roughness. It is replaced.
+
+| Cvar | Default | Purpose |
+|---|---|---|
+| `r_specularAA` | `1` | Strength: scales the measured spread. `0` is off, `2` is the menu's Strong |
+| `r_specularAAMax` | `0.18` | The most it may add to GGX alpha squared, so grazing angles don't turn a surface fully rough |
+
+Tested on alphalabs1 with the HD texture mod, 1600x900, by turning the camera in 12 steps of about a quarter pixel and scoring the frame-to-frame second difference of each pixel. Smooth motion scores near zero; a highlight flicking on and off scores high (`scripts\shimmer.ps1`).
+
+| Scene, no anti-aliasing | Off | Normal | Strong |
+|---|---|---|---|
+| Floor grating | 1.55 | 1.26 (-19%) | 1.23 (-21%) |
+| Studded wall | 1.90 | 1.80 (-5%) | 1.82 (-4%) |
+| Corridor floor plates | 0.56 | 0.53 (-6%) | 0.53 (-6%) |
+| Whole frame, three views | 0.97 to 1.09 | -4% to -13% | -4% to -15% |
+
+With TAA the gain is 8 to 14%; with DLSS and Ray Reconstruction it is 3 to 5%, because they already average most of the flicker. The rest of the shimmer is geometry edges and diffuse bump detail, which this doesn't touch. The brightest highlights lose about 1 to 3% of their peak. There is no measurable cost at 3840x2160, with or without DLSS. With it off, the image matches the build before it.
 
 ## NVIDIA DLSS is not included
 

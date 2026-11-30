@@ -83,6 +83,7 @@ struct renderParmSet11_t
 	float4 rpShadowAtlasOffsets[6];
 
 	float4 rpParallax;
+	float4 rpSpecularAA;
 };
 
 #if USE_PUSH_CONSTANTS

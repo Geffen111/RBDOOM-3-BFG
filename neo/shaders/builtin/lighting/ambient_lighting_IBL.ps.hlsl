@@ -255,7 +255,10 @@ void main( PS_IN fragment, out PS_OUT result )
 	// however we can't use the last 3 mips with octahedrons because the quality suffers too much
 	// so it is 7 - 1
 	const float MAX_REFLECTION_LOD = 6.0;
-	float mip = clamp( ( roughness * MAX_REFLECTION_LOD ), 0.0, MAX_REFLECTION_LOD );
+	// fork: specular anti-aliasing widens the probe's lobe where the normal varies within the pixel; the
+	// ray traced reflection fade below keeps the material's own roughness, as the composite pass does
+	const float specRoughness = SpecularAntiAliasingIBL( globalNormal, roughness, pc.rpSpecularAA.xy );
+	float mip = clamp( ( specRoughness * MAX_REFLECTION_LOD ), 0.0, MAX_REFLECTION_LOD );
 	//float mip = 0.0;
 
 	normalizedOctCoordZeroOne = OctTexCoord( reflectionVector );
@@ -265,7 +268,7 @@ void main( PS_IN fragment, out PS_OUT result )
 	radiance += t_RadianceCubeMap3.SampleLevel( s_LinearClamp, normalizedOctCoordZeroOne, mip ).rgb * pc.rpLocalLightOrigin.z;
 	//radiance = float3( 0.0 );
 
-	float2 envBRDF  = t_BrdfLut.Sample( s_LinearClamp, float2( max( vDotN, 0.0 ), roughness ) ).rg;
+	float2 envBRDF  = t_BrdfLut.Sample( s_LinearClamp, float2( max( vDotN, 0.0 ), specRoughness ) ).rg;
 
 #if 0
 	result.color.rgb = float3( envBRDF.x, envBRDF.y, 0.0 );
@@ -273,7 +276,7 @@ void main( PS_IN fragment, out PS_OUT result )
 	return;
 #endif
 
-	float specAO = ComputeSpecularAO( vDotN, ao, roughness );
+	float specAO = ComputeSpecularAO( vDotN, ao, specRoughness );
 	float3 specularLight = radiance * ( kS * envBRDF.x + envBRDF.y ) * specAO * ( pc.rpSpecularModifier.xyz * 1.0 );
 
 	// fork: ray traced reflections replace the probe's specular where they cover the surface

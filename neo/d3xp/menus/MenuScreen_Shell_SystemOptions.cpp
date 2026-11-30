@@ -54,6 +54,7 @@ extern idCVar r_softParticles;
 extern idCVar r_particleEnvTint;
 extern idCVar r_parallaxOcclusion;
 extern idCVar r_parallaxDerivedScale;
+extern idCVar r_specularAA;
 extern idCVar r_graphicsAPI;
 int R_DLSSMenuState();
 int R_DLSSRRMenuState();
@@ -92,6 +93,13 @@ static int R_ParallaxMenuLevel()
 	}
 	const float scale = r_parallaxDerivedScale.GetFloat();
 	return ( scale <= 0.375f ) ? 1 : ( ( scale <= 0.75f ) ? 2 : 3 );
+}
+
+// the menu's specular anti-aliasing setting: 0 off, 1 normal (r_specularAA 1), 2 strong (2)
+static int R_SpecularAAMenuLevel()
+{
+	const float strength = r_specularAA.GetFloat();
+	return ( strength <= 0.0f ) ? 0 : ( ( strength <= 1.5f ) ? 1 : 2 );
 }
 
 /*
@@ -265,6 +273,14 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler* data )
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_PARALLAX );
 	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
 	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_PARALLAX );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Specular Anti-Aliasing" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_SPECULAR_AA );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_SPECULAR_AA );
 	options->AddChild( control );
 
 	// RB begin
@@ -615,6 +631,7 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData
 	originalParticleTint = r_particleEnvTint.GetFloat();
 	originalParallax = r_parallaxOcclusion.GetInteger();
 	originalParallaxScale = r_parallaxDerivedScale.GetFloat();
+	originalSpecularAA = r_specularAA.GetFloat();
 
 	const int fullscreen = r_fullscreen.GetInteger();
 	if( fullscreen > 0 )
@@ -934,6 +951,14 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 			}
 			break;
 		}
+		case SYSTEM_FIELD_SPECULAR_AA:
+		{
+			// off, normal, strong
+			static const int numValues = 3;
+			static const int values[numValues] = { 0, 1, 2 };
+			r_specularAA.SetFloat( float( AdjustOption( R_SpecularAAMenuLevel(), values, numValues, adjustAmount ) ) );
+			break;
+		}
 		// RB begin
 		case SYSTEM_FIELD_RENDERMODE:
 		{
@@ -1248,6 +1273,11 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 			static const char* levels[] = { "#str_swf_disabled", "Subtle", "Normal", "Deep" };
 			return levels[ R_ParallaxMenuLevel() ];
 		}
+		case SYSTEM_FIELD_SPECULAR_AA:
+		{
+			static const char* levels[] = { "#str_swf_disabled", "Normal", "Strong" };
+			return levels[ R_SpecularAAMenuLevel() ];
+		}
 		case SYSTEM_FIELD_RENDERMODE:
 		{
 			static const int numValues = 10;
@@ -1398,7 +1428,8 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 			originalVolumetricFog != r_volumetricFog.GetInteger() || originalVolumetricFogDensity != r_volumetricFogDensity.GetFloat() ||
 			originalAmbientDust != r_ambientDust.GetInteger() || originalSoftParticles != r_softParticles.GetInteger() ||
 			originalParticleTint != r_particleEnvTint.GetFloat() ||
-			originalParallax != r_parallaxOcclusion.GetInteger() || originalParallaxScale != r_parallaxDerivedScale.GetFloat() )
+			originalParallax != r_parallaxOcclusion.GetInteger() || originalParallaxScale != r_parallaxDerivedScale.GetFloat() ||
+			originalSpecularAA != r_specularAA.GetFloat() )
 	{
 		return true;
 	}

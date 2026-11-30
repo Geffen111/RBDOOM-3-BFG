@@ -153,11 +153,14 @@ void main( PS_IN fragment, out PS_OUT result )
 
 	PBRFromSpecmap( specMapSRGB.rgb, specularColor, roughness );
 #else
-	const float roughness = EstimateLegacyRoughness( specMapSRGB.rgb );
+	float roughness = EstimateLegacyRoughness( specMapSRGB.rgb );
 
 	float3 diffuseColor = diffuseMap;
 	float3 specularColor = specMapSRGB.rgb; // RB: should be linear but it looks too flat
 #endif
+
+	// fork: specular anti-aliasing - https://yusuketokuyoshi.com/papers/2021/Tokuyoshi2021SAA.pdf
+	roughness = SpecularAntiAliasing( halfAngleVector, localNormal, roughness, pc.rpSpecularAA.xy );
 
 
 	// RB FIXME or not: compensate r_lightScale 3 and the division of Pi

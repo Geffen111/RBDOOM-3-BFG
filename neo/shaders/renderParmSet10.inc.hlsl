@@ -65,6 +65,7 @@ struct renderParmSet10_t
 	float4 rpPSXDistortions;
 
 	float4 rpParallax;
+	float4 rpSpecularAA;
 };
 
 #if USE_PUSH_CONSTANTS

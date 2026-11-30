@@ -3,6 +3,7 @@
 
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 2014-2020 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -212,6 +213,46 @@ float IsotropicNDFFiltering( float3 normal, float roughness2 )
 	float filteredRoughness2 = saturate( roughness2 + clampedKernelRoughness2 );
 
 	return filteredRoughness2;
+}
+
+// fork: specular anti-aliasing, after Tokuyoshi and Kaplanyan 2021, "Stable Geometric Specular
+// Antialiasing with Projected-Space NDF Filtering" (the functions above).
+//
+// One pixel covers a spread of half vectors relative to its shading normal. Where that spread is
+// wider than the GGX lobe, the highlight lands on the pixel's sample in some frames and misses
+// in others, and shimmers. Adding the spread to alpha^2 as a variance widens the lobe so the
+// pixel shows the average instead.
+//
+// The lighting shaders' roughness is perceptual: GGX alpha = roughness^2. Both functions take and
+// return that roughness. params (pc.rpSpecularAA): x = strength, 0 = off; y = the most alpha^2
+// the filter may add, so grazing angles can't turn a surface fully rough.
+static const float SPECULAR_AA_SIGMA2 = 0.15915494; // 1 / ( 2 pi ): the pixel filter's variance
+
+float SpecularAAFromVariance( float roughness, float variance, float2 params )
+{
+	const float alpha = roughness * roughness;
+	const float alpha2 = saturate( alpha * alpha + min( 2.0 * SPECULAR_AA_SIGMA2 * params.x * variance, params.y ) );
+	return ( params.x > 0.0 ) ? sqrt( sqrt( alpha2 ) ) : roughness;
+}
+
+// For a light: halfTS and normalTS are the half vector and the bump mapped shading normal in the
+// same (tangent) space. The spread is measured in projected (slope) space as the half vector's
+// slope minus the normal's. So it counts both the bump map's detail and the surface's own
+// curvature, and a normal that turns together with the half vector adds nothing.
+float SpecularAntiAliasing( float3 halfTS, float3 normalTS, float roughness, float2 params )
+{
+	const float2 slope = halfTS.xy / max( abs( halfTS.z ), 0.1 ) - normalTS.xy / max( normalTS.z, 0.1 );
+	const float2 bounds = fwidth( slope );
+	return SpecularAAFromVariance( roughness, max( bounds.x * bounds.x, bounds.y * bounds.y ), params );
+}
+
+// For the image based light, where there is no single half vector: the spread of the world space
+// shading normal (the isotropic filter above)
+float SpecularAntiAliasingIBL( float3 normal, float roughness, float2 params )
+{
+	const float3 dndu = ddx( normal );
+	const float3 dndv = ddy( normal );
+	return SpecularAAFromVariance( roughness, dot( dndu, dndu ) + dot( dndv, dndv ), params );
 }
 
 // Environment BRDF approximations
