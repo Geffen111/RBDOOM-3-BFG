@@ -32,6 +32,64 @@
 #include <sys/DeviceManager.h>
 extern DeviceManager* deviceManager;
 
+// fork: tone curve choice and bloom
+idCVar r_tonemap( "r_tonemap", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "tone curve: 0 = Reinhard + ACES (default), 1 = AgX (softer contrast, highlights go to white), 2 = Khronos PBR Neutral (keeps colours). 1 and 2 are matched to 0's mid grey", 0, 2 );
+idCVar r_bloom( "r_bloom", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "bloom strength: how much of the blurred scene pyramid is blended in before tonemapping (0 = off, 0.04 = medium)", 0.0f, 0.5f );
+idCVar r_bloomLevels( "r_bloomLevels", "6", CVAR_RENDERER | CVAR_INTEGER, "number of bloom pyramid levels below half resolution (more = wider glow)", 2, 10 );
+
+struct BloomConstants
+{
+	idVec4 source;
+	idVec4 sourceUV;
+	idVec4 dest;
+	idVec4 params;
+};
+
+// the grey curves of tonemapping.ps.hlsl: scaled luminance in, linear display light out
+static float TonemapGreyDefault( float s, float whitePointInvSquared )
+{
+	const float m = ( s * ( 1.0f + s * whitePointInvSquared ) ) / ( 1.0f + s );
+	return ( m * ( 2.51f * m + 0.03f ) ) / ( m * ( 2.43f * m + 0.59f ) + 0.14f );
+}
+
+static float TonemapGreyAgX( float s )
+{
+	const float minEV = -12.47393f;
+	const float maxEV = 4.026069f;
+	const float v = ( idMath::ClampFloat( minEV, maxEV, idMath::Log( Max( s, 1e-10f ) ) / idMath::Log( 2.0f ) ) - minEV ) / ( maxEV - minEV );
+	const float v2 = v * v;
+	const float v4 = v2 * v2;
+	const float c = 15.5f * v4 * v2 - 40.14f * v4 * v + 31.96f * v4 - 6.868f * v2 * v + 0.4298f * v2 + 0.1191f * v - 0.00232f;
+	return idMath::Pow( Max( c, 0.0f ), 2.2f );
+}
+
+static float TonemapGreyNeutral( float s )
+{
+	// a grey stays grey, so PBR Neutral's desaturation step does nothing here
+	const float startCompression = 0.8f - 0.04f;
+	const float offset = ( s < 0.08f ) ? s - 6.25f * s * s : 0.04f;
+	const float c = s - offset;
+	if( c < startCompression )
+	{
+		return c;
+	}
+	const float d = 1.0f - startCompression;
+	return 1.0f - d * d / ( c + d - startCompression );
+}
+
+static float TonemapGrey( int curve, float s, float inputScale, float whitePointInvSquared )
+{
+	switch( curve )
+	{
+		case 1:
+			return TonemapGreyAgX( s * inputScale );
+		case 2:
+			return TonemapGreyNeutral( s * inputScale );
+		default:
+			return TonemapGreyDefault( s, whitePointInvSquared );
+	}
+}
+
 TonemapPass::TonemapPass()
 	: isLoaded( false )
 	, colorLut( nullptr )
@@ -211,6 +269,7 @@ void TonemapPass::Init( nvrhi::DeviceHandle _device, CommonRenderPasses* _common
 				nvrhi::BindingLayoutItem::Texture_SRV( 0 ),
 				nvrhi::BindingLayoutItem::TypedBuffer_SRV( 1 ),
 				nvrhi::BindingLayoutItem::Texture_SRV( 2 ),
+				nvrhi::BindingLayoutItem::Texture_SRV( 3 ),
 				nvrhi::BindingLayoutItem::Sampler( 0 )
 			};
 		}
@@ -222,6 +281,7 @@ void TonemapPass::Init( nvrhi::DeviceHandle _device, CommonRenderPasses* _common
 				nvrhi::BindingLayoutItem::Texture_SRV( 0 ),
 				nvrhi::BindingLayoutItem::TypedBuffer_SRV( 1 ),
 				nvrhi::BindingLayoutItem::Texture_SRV( 2 ),
+				nvrhi::BindingLayoutItem::Texture_SRV( 3 ),
 				nvrhi::BindingLayoutItem::Sampler( 0 )
 			};
 		}
@@ -250,12 +310,15 @@ void TonemapPass::Render(
 	nvrhi::ITexture* sourceTexture,
 	nvrhi::FramebufferHandle _targetFb )
 {
+	// fork: the bloom pyramid's top level, or black when bloom is off this view
+	nvrhi::ITexture* bloomTexture = ( bloomActive && bloomUp ) ? bloomUp.Get() : globalImages->blackImage->GetTextureHandle().Get();
+
 	size_t renderHash = std::hash<nvrhi::ITexture*>()( sourceTexture );
 	nvrhi::BindingSetHandle renderBindingSet;
 	for( int i = renderBindingHash.First( renderHash ); i != -1; i = renderBindingHash.Next( i ) )
 	{
 		nvrhi::BindingSetHandle bindingSet = renderBindingSets[i];
-		if( sourceTexture == bindingSet->getDesc()->bindings[1].resourceHandle )
+		if( sourceTexture == bindingSet->getDesc()->bindings[1].resourceHandle && bloomTexture == bindingSet->getDesc()->bindings[4].resourceHandle )
 		{
 			renderBindingSet = bindingSet;
 			break;
@@ -273,6 +336,7 @@ void TonemapPass::Render(
 				nvrhi::BindingSetItem::Texture_SRV( 0, sourceTexture ),
 				nvrhi::BindingSetItem::TypedBuffer_SRV( 1, exposureBuffer ),
 				nvrhi::BindingSetItem::Texture_SRV( 2, colorLut->GetTextureHandle() ),
+				nvrhi::BindingSetItem::Texture_SRV( 3, bloomTexture, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet( 0, 1, 0, 1 ) ),
 				nvrhi::BindingSetItem::Sampler( 0, commonPasses->m_LinearClampSampler )
 			};
 		}
@@ -284,6 +348,7 @@ void TonemapPass::Render(
 				nvrhi::BindingSetItem::Texture_SRV( 0, sourceTexture ),
 				nvrhi::BindingSetItem::TypedBuffer_SRV( 1, exposureBuffer ),
 				nvrhi::BindingSetItem::Texture_SRV( 2, colorLut->GetTextureHandle() ),
+				nvrhi::BindingSetItem::Texture_SRV( 3, bloomTexture, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet( 0, 1, 0, 1 ) ),
 				nvrhi::BindingSetItem::Sampler( 0, commonPasses->m_LinearClampSampler )
 			};
 		}
@@ -316,6 +381,36 @@ void TonemapPass::Render(
 		toneMappingConstants.colorLUTTextureSize = enableColorLUT ? idVec2( colorLutSize * colorLutSize, colorLutSize ) : idVec2( 0.f, 0.f );
 		toneMappingConstants.colorLUTTextureSizeInv = enableColorLUT ? 1.f / toneMappingConstants.colorLUTTextureSize : idVec2( 0.f, 0.f );
 
+		// fork: the region the view covers, for the bloom lookup
+		toneMappingConstants.viewOrigin = idVec2i( viewDef->viewport.x1, viewDef->viewport.y1 );
+		toneMappingConstants.viewSize = idVec2i( Max( 1, viewDef->viewport.x2 - viewDef->viewport.x1 + 1 ), Max( 1, viewDef->viewport.y2 - viewDef->viewport.y1 + 1 ) );
+
+		// fork: tone curve; AgX and PBR Neutral get an input scale that puts a mid grey (0.18) where the
+		// default curve puts it, so switching changes contrast and colour rather than brightness
+		const int curve = enableColorLUT ? 0 : r_tonemap.GetInteger();
+		float curveInputScale = 1.0f;
+		if( curve != 0 )
+		{
+			const float target = TonemapGreyDefault( 0.18f, toneMappingConstants.whitePointInvSquared );
+			float lo = 0.01f;
+			float hi = 100.0f;
+			for( int i = 0; i < 40; i++ )
+			{
+				const float mid = idMath::Sqrt( lo * hi );
+				if( TonemapGrey( curve, 0.18f, mid, 0.0f ) < target )
+				{
+					lo = mid;
+				}
+				else
+				{
+					hi = mid;
+				}
+			}
+			curveInputScale = idMath::Sqrt( lo * hi );
+		}
+		toneMappingConstants.postParams = idVec4( float( curve ), ( bloomActive && bloomUp ) ? r_bloom.GetFloat() : 0.0f,
+										  1.0f / Max( 1, bloomLevels ), curveInputScale );
+
 		// fork: HDR output. The shader keeps the SDR curve up to the knee (r_hdrKnee of SDR white)
 		// and from there follows a shoulder with the same slope that levels off at the peak
 		toneMappingConstants.hdrParams.Zero();
@@ -327,11 +422,10 @@ void TonemapPass::Render(
 			extern idCVar r_hdrKnee;
 
 			const float whitePointInvSquared = toneMappingConstants.whitePointInvSquared;
-			auto sdrCurve = [whitePointInvSquared]( float s )
+			auto sdrCurve = [whitePointInvSquared, curve, curveInputScale]( float s )
 			{
-				// ConvertToLDR then ACESFilm, as tonemapping.ps.hlsl does for a grey
-				const float m = ( s * ( 1.0f + s * whitePointInvSquared ) ) / ( 1.0f + s );
-				return ( m * ( 2.51f * m + 0.03f ) ) / ( m * ( 2.43f * m + 0.59f ) + 0.14f );
+				// the grey curve tonemapping.ps.hlsl applies (SDRCurve there)
+				return TonemapGrey( curve, s, curveInputScale, whitePointInvSquared );
 			};
 
 			const float knee = r_hdrKnee.GetFloat();
@@ -387,8 +481,234 @@ void TonemapPass::SimpleRender( nvrhi::ICommandList* commandList, const ToneMapp
 	ResetHistogram( commandList );
 	AddFrameToHistogram( commandList, viewDef, sourceTexture );
 	ComputeExposure( commandList, params );
+	bloomActive = RenderBloom( commandList, viewDef, sourceTexture );
 	Render( commandList, params, viewDef, sourceTexture, _fbHandle );
+	bloomActive = false;
 	commandList->endMarker();
+}
+
+bool TonemapPass::InitBloom()
+{
+	if( bloomDownPipeline && bloomUpPipeline )
+	{
+		return true;
+	}
+	if( bloomFailed )
+	{
+		return false;
+	}
+
+	idList<shaderMacro_t> macros;
+	bloomDownShader = renderProgManager.GetShader( renderProgManager.FindShader( "builtin/post/bloom_down", SHADER_STAGE_COMPUTE, "", macros, true, LAYOUT_DRAW_VERT ) );
+	bloomUpShader = renderProgManager.GetShader( renderProgManager.FindShader( "builtin/post/bloom_up", SHADER_STAGE_COMPUTE, "", macros, true, LAYOUT_DRAW_VERT ) );
+	if( !bloomDownShader || !bloomUpShader )
+	{
+		common->Warning( "Bloom: no compute shaders builtin/post/bloom_down and bloom_up" );
+		bloomFailed = true;
+		return false;
+	}
+
+	nvrhi::BindingLayoutDesc layoutDesc;
+	layoutDesc.visibility = nvrhi::ShaderType::Compute;
+	layoutDesc.bindings =
+	{
+		nvrhi::BindingLayoutItem::VolatileConstantBuffer( 0 ),
+		nvrhi::BindingLayoutItem::Texture_SRV( 0 ),
+		nvrhi::BindingLayoutItem::Texture_SRV( 1 ),
+		nvrhi::BindingLayoutItem::Sampler( 0 ),
+		nvrhi::BindingLayoutItem::Texture_UAV( 0 )
+	};
+	bloomBindingLayout = device->createBindingLayout( layoutDesc );
+
+	nvrhi::ComputePipelineDesc pipelineDesc;
+	pipelineDesc.bindingLayouts = { bloomBindingLayout };
+	pipelineDesc.CS = bloomDownShader;
+	bloomDownPipeline = device->createComputePipeline( pipelineDesc );
+	pipelineDesc.CS = bloomUpShader;
+	bloomUpPipeline = device->createComputePipeline( pipelineDesc );
+
+	nvrhi::BufferDesc cbDesc;
+	cbDesc.byteSize = sizeof( BloomConstants );
+	cbDesc.debugName = "BloomConstants";
+	cbDesc.isConstantBuffer = true;
+	cbDesc.isVolatile = true;
+	cbDesc.maxVersions = 256;
+	bloomCb = device->createBuffer( cbDesc );
+
+	if( !bloomDownPipeline || !bloomUpPipeline || !bloomCb )
+	{
+		common->Warning( "Bloom: could not create the pipelines" );
+		bloomFailed = true;
+		return false;
+	}
+	return true;
+}
+
+bool TonemapPass::RenderBloom( nvrhi::ICommandList* commandList, const viewDef_t* viewDef, nvrhi::ITexture* sourceTexture )
+{
+	if( r_bloom.GetFloat() <= 0.0f || sourceTexture == nullptr || !InitBloom() )
+	{
+		return false;
+	}
+
+	const nvrhi::TextureDesc& sourceDesc = sourceTexture->getDesc();
+	const int regionX = Max( 0, int( viewDef->viewport.x1 ) );
+	const int regionY = Max( 0, int( viewDef->viewport.y1 ) );
+	const int regionW = Min( int( sourceDesc.width ) - regionX, int( viewDef->viewport.x2 - viewDef->viewport.x1 + 1 ) );
+	const int regionH = Min( int( sourceDesc.height ) - regionY, int( viewDef->viewport.y2 - viewDef->viewport.y1 + 1 ) );
+	if( regionW < 16 || regionH < 16 )
+	{
+		return false;
+	}
+
+	// level 0 is half the view; stop before a level gets smaller than 2 pixels
+	const int width = Max( 1, regionW / 2 );
+	const int height = Max( 1, regionH / 2 );
+	int levels = 1;
+	while( levels < r_bloomLevels.GetInteger() && ( Min( width, height ) >> levels ) >= 2 )
+	{
+		levels++;
+	}
+	if( levels < 2 )
+	{
+		return false;
+	}
+
+	if( !bloomDown || width != bloomWidth || height != bloomHeight || levels != bloomLevels )
+	{
+		nvrhi::TextureDesc desc;
+		desc.width = width;
+		desc.height = height;
+		desc.mipLevels = levels;
+		desc.format = nvrhi::Format::RGBA16_FLOAT;
+		desc.isUAV = true;
+		desc.initialState = nvrhi::ResourceStates::ShaderResource;
+		desc.keepInitialState = true;
+		desc.debugName = "BloomDown";
+		bloomDown = device->createTexture( desc );
+		desc.debugName = "BloomUp";
+		bloomUp = device->createTexture( desc );
+		bloomWidth = width;
+		bloomHeight = height;
+		bloomLevels = levels;
+
+		// the old textures' sets go; the command lists that used them keep them alive until they ran
+		bloomSets.Clear();
+		bloomSourceSets.Clear();
+		renderBindingSets.Clear();
+		renderBindingHash.Clear();
+
+		nvrhi::ITexture* black = globalImages->blackImage->GetTextureHandle();
+		for( int level = 1; level < levels; level++ )
+		{
+			nvrhi::BindingSetDesc setDesc;
+			setDesc.bindings =
+			{
+				nvrhi::BindingSetItem::ConstantBuffer( 0, bloomCb ),
+				nvrhi::BindingSetItem::Texture_SRV( 0, bloomDown, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet( level - 1, 1, 0, 1 ) ),
+				nvrhi::BindingSetItem::Texture_SRV( 1, black ),
+				nvrhi::BindingSetItem::Sampler( 0, commonPasses->m_LinearClampSampler ),
+				nvrhi::BindingSetItem::Texture_UAV( 0, bloomDown, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet( level, 1, 0, 1 ) )
+			};
+			bloomSets.Append( device->createBindingSet( setDesc, bloomBindingLayout ) );
+		}
+		for( int level = levels - 2; level >= 0; level-- )
+		{
+			nvrhi::ITexture* smaller = ( level == levels - 2 ) ? bloomDown.Get() : bloomUp.Get();
+			nvrhi::BindingSetDesc setDesc;
+			setDesc.bindings =
+			{
+				nvrhi::BindingSetItem::ConstantBuffer( 0, bloomCb ),
+				nvrhi::BindingSetItem::Texture_SRV( 0, smaller, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet( level + 1, 1, 0, 1 ) ),
+				nvrhi::BindingSetItem::Texture_SRV( 1, bloomDown, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet( level, 1, 0, 1 ) ),
+				nvrhi::BindingSetItem::Sampler( 0, commonPasses->m_LinearClampSampler ),
+				nvrhi::BindingSetItem::Texture_UAV( 0, bloomUp, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet( level, 1, 0, 1 ) )
+			};
+			bloomSets.Append( device->createBindingSet( setDesc, bloomBindingLayout ) );
+		}
+	}
+
+	nvrhi::BindingSetHandle sourceSet;
+	for( int i = 0; i < bloomSourceSets.Num(); i++ )
+	{
+		if( bloomSourceSets[i]->getDesc()->bindings[1].resourceHandle == sourceTexture )
+		{
+			sourceSet = bloomSourceSets[i];
+			break;
+		}
+	}
+	if( !sourceSet )
+	{
+		nvrhi::BindingSetDesc setDesc;
+		setDesc.bindings =
+		{
+			nvrhi::BindingSetItem::ConstantBuffer( 0, bloomCb ),
+			nvrhi::BindingSetItem::Texture_SRV( 0, sourceTexture ),
+			nvrhi::BindingSetItem::Texture_SRV( 1, globalImages->blackImage->GetTextureHandle() ),
+			nvrhi::BindingSetItem::Sampler( 0, commonPasses->m_LinearClampSampler ),
+			nvrhi::BindingSetItem::Texture_UAV( 0, bloomDown, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet( 0, 1, 0, 1 ) )
+		};
+		sourceSet = device->createBindingSet( setDesc, bloomBindingLayout );
+		bloomSourceSets.Append( sourceSet );
+	}
+
+	commandList->beginMarker( "Bloom" );
+
+	auto dispatch = [&]( nvrhi::IComputePipeline * pipeline, nvrhi::IBindingSet * set, const BloomConstants & constants, int w, int h )
+	{
+		commandList->writeBuffer( bloomCb, &constants, sizeof( constants ) );
+		nvrhi::ComputeState state;
+		state.pipeline = pipeline;
+		state.bindings = { set };
+		commandList->setComputeState( state );
+		commandList->dispatch( ( w + 7 ) / 8, ( h + 7 ) / 8, 1 );
+	};
+	auto levelWidth = [&]( int level )
+	{
+		return Max( 1, width >> level );
+	};
+	auto levelHeight = [&]( int level )
+	{
+		return Max( 1, height >> level );
+	};
+
+	// downsamples: the view region of the source, then each level from the one above
+	for( int level = 0; level < levels; level++ )
+	{
+		BloomConstants c;
+		const int w = levelWidth( level );
+		const int h = levelHeight( level );
+		if( level == 0 )
+		{
+			c.source = idVec4( 1.0f / sourceDesc.width, 1.0f / sourceDesc.height, 0.0f, 0.0f );
+			c.sourceUV = idVec4( float( regionW ) / sourceDesc.width, float( regionH ) / sourceDesc.height, float( regionX ) / sourceDesc.width, float( regionY ) / sourceDesc.height );
+			c.params = idVec4( 1.0f, 1000.0f, 0.0f, 0.0f );
+		}
+		else
+		{
+			c.source = idVec4( 1.0f / levelWidth( level - 1 ), 1.0f / levelHeight( level - 1 ), 0.0f, 0.0f );
+			c.sourceUV = idVec4( 1.0f, 1.0f, 0.0f, 0.0f );
+			c.params = idVec4( 0.0f, 65000.0f, 0.0f, 0.0f );
+		}
+		c.dest = idVec4( float( w ), float( h ), 1.0f / w, 1.0f / h );
+		dispatch( bloomDownPipeline, ( level == 0 ) ? sourceSet.Get() : bloomSets[level - 1].Get(), c, w, h );
+	}
+
+	// upsamples, smallest first
+	for( int i = 0, level = levels - 2; level >= 0; i++, level-- )
+	{
+		BloomConstants c;
+		const int w = levelWidth( level );
+		const int h = levelHeight( level );
+		c.source = idVec4( 1.0f / levelWidth( level + 1 ), 1.0f / levelHeight( level + 1 ), 0.0f, 0.0f );
+		c.sourceUV = idVec4( 1.0f, 1.0f, 0.0f, 0.0f );
+		c.dest = idVec4( float( w ), float( h ), 1.0f / w, 1.0f / h );
+		c.params = idVec4( 1.0f, 65000.0f, 0.0f, 0.0f );
+		dispatch( bloomUpPipeline, bloomSets[levels - 1 + i].Get(), c, w, h );
+	}
+
+	commandList->endMarker();
+	return true;
 }
 
 void TonemapPass::ResetExposure( nvrhi::ICommandList* commandList, float initialExposure )

@@ -2,6 +2,7 @@
 * Copyright (c) 2014-2021, NVIDIA CORPORATION. All rights reserved.
 * Copyright (C) 2022 Stephen Pridham (id Tech 4x integration)
 * Copyright (C) 2022-2025 Robert Beckebans (id Tech 4x integration)
+* Copyright (C) 2026 Geffen111
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -70,6 +71,27 @@ private:
 	void ResetHistogram( nvrhi::ICommandList* commandList );
 	void AddFrameToHistogram( nvrhi::ICommandList* commandList, const viewDef_t* viewDef, nvrhi::ITexture* sourceTexture );
 	void ComputeExposure( nvrhi::ICommandList* commandList, const ToneMappingParameters& params );
+
+	// fork: bloom. A pyramid of the view (13 tap downsamples, tent upsamples, after Jimenez 2014)
+	// built before tonemapping; the tonemap shader blends its top level in (r_bloom)
+	bool InitBloom();
+	bool RenderBloom( nvrhi::ICommandList* commandList, const viewDef_t* viewDef, nvrhi::ITexture* sourceTexture );
+
+	nvrhi::ShaderHandle             bloomDownShader;
+	nvrhi::ShaderHandle             bloomUpShader;
+	nvrhi::BindingLayoutHandle      bloomBindingLayout;
+	nvrhi::ComputePipelineHandle    bloomDownPipeline;
+	nvrhi::ComputePipelineHandle    bloomUpPipeline;
+	nvrhi::BufferHandle             bloomCb;
+	nvrhi::TextureHandle            bloomDown;		// mip i = the view at 1 / 2^(i+1) size
+	nvrhi::TextureHandle            bloomUp;		// mip i = bloomDown mip i + the upsampled smaller levels
+	idList<nvrhi::BindingSetHandle> bloomSets;		// downsamples 1.., then upsamples, for the current textures
+	idList<nvrhi::BindingSetHandle> bloomSourceSets;	// first downsample, one per source texture
+	int                             bloomWidth = 0;
+	int                             bloomHeight = 0;
+	int                             bloomLevels = 0;
+	bool                            bloomFailed = false;
+	bool                            bloomActive = false;	// this view's pyramid was built
 
 	bool                            isLoaded;
 	idImage*                        colorLut;

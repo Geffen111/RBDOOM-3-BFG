@@ -319,6 +319,8 @@ How it works:
 
 The startup log prints a line such as "HDR output : on, scRGB (display in HDR mode, reports 1499 nits peak)".
 
+The display the window is on is looked up before the swap chain exists, so an HDR swap chain is created FP16 from the start. A swap chain created 8-bit and switched to FP16 afterwards makes Windows treat the game as SDR and offer Auto HDR. If the lookup fails, the game falls back to switching, and the log line then ends "(switched after creation)".
+
 Tested on alphalabs1 on the RTX 5090 with a 1499-nit display:
 - **HDR off.** The image is unchanged from the previous build (only frozen sparks differ between runs).
 - **HDR on.** The game's own screenshot (the FP16 image clipped to 8 bits) matches SDR in the darks and midtones and is brighter only in the bright areas: lamps, the lit floor and the cyan grate light.
@@ -469,6 +471,8 @@ Types: `pitted` (isotropic, for cast or worn metal, paint, concrete), `brushedU`
 
 Stock and HD mod materials have no `detailNormal` lines, so nothing changes until a material file adds them (for example in a personal mod folder over the HD mod).
 
+Tagging every material by hand doesn't scale (the single-player and multiplayer maps use about 1,900 world materials). A personal content folder can tag them by machine instead. In testing, a nearest-neighbour classifier on image statistics of each material's diffuse and specular maps, trained on the hand-tagged alphalabs1 set below, sorted the HD mod's materials into the same categories. Its leave-one-out accuracy was about 65 to 68%: most mistakes are between bare metal, paint and worn paint, so uncertain materials get a strength blended by the vote. Name rules skip lights, screens, signs, glass, gore and liquids. That tagged 979 materials across all maps. Like the HD mod itself, such files stay out of this repository.
+
 Tested on alphalabs1 with the HD texture mod and 231 world materials tagged by category (bare metal pitted 0.5, polished trims brushed 0.4, grates 0.4, painted panels 0.25, worn paint 0.35, concrete 0.6, hoses and cables 0.2): GPU time in a close-up 1.860 to 1.916 ms at 2304x1536 on the RTX 5090, and no added shimmer in a slow camera turn without anti-aliasing (score 2.424 to 2.427).
 
 ## Specular anti-aliasing
@@ -492,6 +496,34 @@ Tested on alphalabs1 with the HD texture mod, 1600x900, by turning the camera in
 | Whole frame, three views | 0.97 to 1.09 | -4% to -13% | -4% to -15% |
 
 With TAA the gain is 8 to 14%; with DLSS and Ray Reconstruction it is 3 to 5%, because they already average most of the flicker. The rest of the shimmer is geometry edges and diffuse bump detail, which this doesn't touch. The brightest highlights lose about 1 to 3% of their peak. There is no measurable cost at 3840x2160, with or without DLSS. With it off, the image matches the build before it.
+
+## BC7 texture compression
+
+`image_useBC7 1` (the default) compresses diffuse maps and other colour textures (decals, particles, glow layers) as BC7 instead of DXT5, with Intel's ISPC encoder, which the tree already builds for BC6H. BC7 takes the same memory as DXT5. Diffuse maps are stored as plain RGB rather than the YCoCg layout DXT5 uses; the draw tells the lighting shaders which layout a diffuse map has (the sign of `rpSpecularAA.y`), and the ray tracing tables read it from the image. Normal maps and specular maps keep their formats.
+
+Only images with a source file (`.tga`, `.png`, `.jpg`, for example the HD texture mod's) are rebuilt as BC7. The game's own pre-compressed images in its `.resources` files have no source, so they are used as they are. Images made in code stay DXT5.
+
+| Cvar | Default | Purpose |
+|---|---|---|
+| `image_useBC7` | `1` | BC7 for colour textures with a source file. Changing it rebuilds the generated `.bimage` cache as images load |
+| `image_highQualityCompression` | `0` | Also picks ISPC's slower "basic" BC7 profile instead of "veryfast" |
+
+Measured on 16 of the HD mod's diffuse maps against their sources (RMS error, 8-bit levels): DXT5 YCoCg 1.68, BC7 in the YCoCg layout 1.50, BC7 as plain RGB 1.13 (veryfast) or 1.09 (basic). The first load of a level after the switch rebuilds its textures (alphalabs1 with the HD mod: 695 images, a 67 s load instead of 40 s), once. In game the images match DXT5 except for compression differences, on DX12 and Vulkan, with and without Ray Reconstruction.
+
+## Tone curves and bloom
+
+"Tone Mapping" and "Bloom" in System Options.
+
+- **`r_tonemap`**: `0` is the default curve (Reinhard on luminance, then ACES). `1` is AgX (Troy Sobotka's display transform, in Benjamin Wrensch's polynomial fit): softer contrast, and bright colours run to white instead of clipping to saturated hues. `2` is Khronos PBR Neutral: nearly linear up to about 0.76, then a soft shoulder that keeps hues. AgX and Neutral are scaled so a mid grey (0.18) comes out where the default curve puts it, so switching changes contrast and colour, not overall brightness. They also work with HDR output: the HDR shoulder is built on the chosen curve.
+- **`r_bloom`**: blends a blurred copy of the scene in before tone mapping, so bright lights glow. The blur is a pyramid: 13-tap downsamples to `r_bloomLevels` (6) levels below half resolution, the first with a Karis average against single-pixel fireflies, then tent-filtered upsamples added back up (Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare", 2014). The menu's Subtle, Medium and Strong are 0.02, 0.04 and 0.08. It is off by default: Doom 3's glows are drawn by its materials.
+
+| Cvar | Default | Purpose |
+|---|---|---|
+| `r_tonemap` | `0` | Tone curve: 0 default, 1 AgX, 2 PBR Neutral |
+| `r_bloom` | `0` | Bloom strength, 0 = off |
+| `r_bloomLevels` | `6` | Pyramid levels below half resolution (more = wider glow) |
+
+Cost at 3840x2160 with DLSS Quality, Ray Reconstruction, ray-traced shadows and reflections and fog: bloom 0.09 ms, AgX and Neutral not measurable. With both off, the image matches the build before them.
 
 ## NVIDIA DLSS is not included
 

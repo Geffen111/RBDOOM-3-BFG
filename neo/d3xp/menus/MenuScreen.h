@@ -1384,6 +1384,8 @@ public:
 			SYSTEM_FIELD_PARTICLE_TINT,		// fork: particles take on the colour of the light round them
 			SYSTEM_FIELD_PARALLAX,			// fork: parallax occlusion mapping
 			SYSTEM_FIELD_SPECULAR_AA,		// fork: specular anti-aliasing
+			SYSTEM_FIELD_TONEMAP,			// fork: tone curve (default, AgX, PBR Neutral)
+			SYSTEM_FIELD_BLOOM,				// fork: bloom strength
 			// RB begin
 			SYSTEM_FIELD_RENDERMODE,
 			SYSTEM_FIELD_AMBIENT_BRIGHTNESS,
@@ -1449,6 +1451,8 @@ public:
 		int originalParallax;
 		float originalParallaxScale;
 		float originalSpecularAA;
+		int originalTonemap;
+		float originalBloom;
 
 		idList<vidMode_t>			modeList;
 	};

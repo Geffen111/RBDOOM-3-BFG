@@ -35,6 +35,7 @@ Texture2D t_Source : register(t0);
 Buffer<uint> t_Exposure : register(t1);
 
 Texture2D t_ColorLUT : register(t2);
+Texture2D t_Bloom : register(t3);	// fork: the bloom pyramid's top level
 SamplerState s_ColorLUTSampler : register(s0);
 
 #if USE_PUSH_CONSTANTS
@@ -85,10 +86,86 @@ float ScaledLuminance( float3 color )
 	return g_ToneMapping.exposureScale * Luminance( color ) / adaptedLuminance;
 }
 
+// fork: AgX, Troy Sobotka's display transform, in the minimal form Benjamin Wrensch published (a
+// sixth order fit of the default contrast curve, as also used by three.js). Input is linear
+// BT.709, output linear display light.
+float3 AgXContrast( float3 x )
+{
+	float3 x2 = x * x;
+	float3 x4 = x2 * x2;
+	return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+
+float3 AgX( float3 color )
+{
+	const float minEV = -12.47393;
+	const float maxEV = 4.026069;
+	// inset: each row sums to 1, so greys stay grey
+	float3 v = float3(
+				   dot( color, float3( 0.842479062253094, 0.0784335999999992, 0.0792237451477643 ) ),
+				   dot( color, float3( 0.0423282422610123, 0.878468636469772, 0.0791661274605434 ) ),
+				   dot( color, float3( 0.0423756549057051, 0.0784336, 0.879142973793104 ) ) );
+	v = clamp( log2( max( v, 1e-10 ) ), minEV, maxEV );
+	v = ( v - minEV ) / ( maxEV - minEV );
+	v = AgXContrast( v );
+	// outset
+	v = float3(
+			dot( v, float3( 1.19687900512017, -0.0980208811401368, -0.0990297440797205 ) ),
+			dot( v, float3( -0.0528968517574562, 1.15190312990417, -0.0989611768448433 ) ),
+			dot( v, float3( -0.0529716355144438, -0.0980434501171241, 1.15107367264116 ) ) );
+	return pow( max( v, 0.0 ), 2.2 );
+}
+
+float AgXGrey( float s )
+{
+	const float minEV = -12.47393;
+	const float maxEV = 4.026069;
+	float v = ( clamp( log2( max( s, 1e-10 ) ), minEV, maxEV ) - minEV ) / ( maxEV - minEV );
+	return pow( max( AgXContrast( v.xxx ).x, 0.0 ), 2.2 );
+}
+
+// fork: Khronos PBR Neutral (Khronos 3D Commerce, 2024): identity below about 0.76, then a soft
+// shoulder that also desaturates towards white so bright colours keep their hue
+float3 PBRNeutral( float3 color )
+{
+	const float startCompression = 0.8 - 0.04;
+	const float desaturation = 0.15;
+
+	float x = min( color.r, min( color.g, color.b ) );
+	float offset = ( x < 0.08 ) ? x - 6.25 * x * x : 0.04;
+	color -= offset;
+
+	float peak = max( color.r, max( color.g, color.b ) );
+	if( peak < startCompression )
+	{
+		return color;
+	}
+
+	const float d = 1.0 - startCompression;
+	float newPeak = 1.0 - d * d / ( peak + d - startCompression );
+	color *= newPeak / peak;
+
+	float g = 1.0 - 1.0 / ( desaturation * ( peak - newPeak ) + 1.0 );
+	return lerp( color, newPeak.xxx, g );
+}
+
+float PBRNeutralGrey( float s )
+{
+	return PBRNeutral( s.xxx ).x;
+}
+
 // fork: the SDR curve of a grey of scaled luminance s (ConvertToLDR, then ACESFilm), and the HDR
 // curve: the same up to the knee, then a shoulder with the same slope that levels off at the peak
 float SDRCurve( float s )
 {
+	if( g_ToneMapping.postParams.x == 1 )
+	{
+		return AgXGrey( s * g_ToneMapping.postParams.w );
+	}
+	if( g_ToneMapping.postParams.x == 2 )
+	{
+		return PBRNeutralGrey( s * g_ToneMapping.postParams.w );
+	}
 	float mapped = ( s * ( 1 + s * g_ToneMapping.whitePointInvSquared ) ) / ( 1 + s );
 	return ACESFilmHDR( mapped.xxx ).x;
 }
@@ -159,21 +236,45 @@ void main(
 #else
 	float4 HdrColor = t_Source[pos.xy];
 #endif
-	o_rgba.rgb = ConvertToLDR( HdrColor.rgb );
+
+	// fork: bloom, blended in before exposure, so it is part of the scene light the curve maps
+	if( g_ToneMapping.postParams.y > 0 )
+	{
+		float2 bloomUV = ( pos.xy - float2( g_ToneMapping.viewOrigin ) ) / float2( g_ToneMapping.viewSize );
+		float3 bloom = t_Bloom.SampleLevel( s_ColorLUTSampler, bloomUV, 0 ).rgb * g_ToneMapping.postParams.z;
+		HdrColor.rgb = lerp( max( HdrColor.rgb, 0.0 ), bloom, g_ToneMapping.postParams.y );
+	}
+
 	o_rgba.a = HdrColor.a;
 
-	if( g_ToneMapping.colorLUTTextureSize.x > 0 )
+	if( g_ToneMapping.postParams.x != 0 && g_ToneMapping.colorLUTTextureSize.x <= 0 )
 	{
-		o_rgba.rgb = ApplyColorLUT( o_rgba.rgb );
-	}
-	else if( g_ToneMapping.hdrParams.x > 0 )
-	{
-		o_rgba.rgb = ACESFilmHDR( o_rgba.rgb );
+		// fork: AgX or PBR Neutral on the exposed colour, without the Reinhard step
+		float adaptedLuminance = asfloat( t_Exposure[0] );
+		if( adaptedLuminance <= 0 )
+		{
+			adaptedLuminance = g_ToneMapping.minAdaptedLuminance;
+		}
+		float3 exposed = max( HdrColor.rgb, 0.0 ) * ( g_ToneMapping.exposureScale * g_ToneMapping.postParams.w / adaptedLuminance );
+		o_rgba.rgb = ( g_ToneMapping.postParams.x == 1 ) ? AgX( exposed ) : PBRNeutral( exposed );
 	}
 	else
 	{
-		// Tonemapping curve is applied after exposure.
-		o_rgba.rgb = ACESFilm( o_rgba.rgb );
+		o_rgba.rgb = ConvertToLDR( HdrColor.rgb );
+
+		if( g_ToneMapping.colorLUTTextureSize.x > 0 )
+		{
+			o_rgba.rgb = ApplyColorLUT( o_rgba.rgb );
+		}
+		else if( g_ToneMapping.hdrParams.x > 0 )
+		{
+			o_rgba.rgb = ACESFilmHDR( o_rgba.rgb );
+		}
+		else
+		{
+			// Tonemapping curve is applied after exposure.
+			o_rgba.rgb = ACESFilm( o_rgba.rgb );
+		}
 	}
 
 	// fork: HDR output. Past the knee, scale the SDR result by how much brighter the HDR curve is

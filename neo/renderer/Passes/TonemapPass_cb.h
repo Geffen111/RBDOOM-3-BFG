@@ -50,4 +50,8 @@ struct ToneMappingConstants
 	// in units of SDR white; hdrParams2.x = the curve's slope at the knee, y = scene / GUI paper white
 	idVec4 hdrParams;
 	idVec4 hdrParams2;
+
+	// fork: x = curve (0 Reinhard + ACES, 1 AgX, 2 Khronos PBR Neutral), y = bloom blend (0 = off),
+	// z = 1 / bloom level count, w = input scale that gives AgX/Neutral the same mid grey as curve 0
+	idVec4 postParams;
 };

@@ -55,6 +55,8 @@ extern idCVar r_particleEnvTint;
 extern idCVar r_parallaxOcclusion;
 extern idCVar r_parallaxDerivedScale;
 extern idCVar r_specularAA;
+extern idCVar r_tonemap;
+extern idCVar r_bloom;
 extern idCVar r_graphicsAPI;
 int R_DLSSMenuState();
 int R_DLSSRRMenuState();
@@ -83,6 +85,14 @@ static int R_ParticleTintMenuLevel()
 {
 	const float tint = r_particleEnvTint.GetFloat();
 	return ( tint <= 0.0f ) ? 0 : ( ( tint <= 0.45f ) ? 1 : ( ( tint <= 0.8f ) ? 2 : 3 ) );
+}
+
+// the menu's bloom setting: 0 off, then subtle, medium and strong by r_bloom
+static const float bloomLevels[] = { 0.0f, 0.02f, 0.04f, 0.08f };
+static int R_BloomMenuLevel()
+{
+	const float bloom = r_bloom.GetFloat();
+	return ( bloom <= 0.0f ) ? 0 : ( ( bloom <= 0.03f ) ? 1 : ( ( bloom <= 0.06f ) ? 2 : 3 ) );
 }
 
 // the menu's parallax occlusion setting: 0 off, then subtle, normal and deep by derived depth
@@ -290,6 +300,22 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler* data )
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_SPECULAR_AA );
 	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
 	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_SPECULAR_AA );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Tone Mapping" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_TONEMAP );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_TONEMAP );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Bloom" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_BLOOM );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_BLOOM );
 	options->AddChild( control );
 
 	// RB begin
@@ -642,6 +668,8 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData
 	originalParallax = r_parallaxOcclusion.GetInteger();
 	originalParallaxScale = r_parallaxDerivedScale.GetFloat();
 	originalSpecularAA = r_specularAA.GetFloat();
+	originalTonemap = r_tonemap.GetInteger();
+	originalBloom = r_bloom.GetFloat();
 
 	const int fullscreen = r_fullscreen.GetInteger();
 	if( fullscreen > 0 )
@@ -981,6 +1009,21 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 			r_specularAA.SetFloat( float( AdjustOption( R_SpecularAAMenuLevel(), values, numValues, adjustAmount ) ) );
 			break;
 		}
+		case SYSTEM_FIELD_TONEMAP:
+		{
+			// default, AgX, PBR Neutral
+			static const int numValues = 3;
+			static const int values[numValues] = { 0, 1, 2 };
+			r_tonemap.SetInteger( AdjustOption( r_tonemap.GetInteger(), values, numValues, adjustAmount ) );
+			break;
+		}
+		case SYSTEM_FIELD_BLOOM:
+		{
+			static const int numValues = 4;
+			static const int values[numValues] = { 0, 1, 2, 3 };
+			r_bloom.SetFloat( bloomLevels[ AdjustOption( R_BloomMenuLevel(), values, numValues, adjustAmount ) ] );
+			break;
+		}
 		// RB begin
 		case SYSTEM_FIELD_RENDERMODE:
 		{
@@ -1311,6 +1354,16 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 			static const char* levels[] = { "#str_swf_disabled", "Normal", "Strong" };
 			return levels[ R_SpecularAAMenuLevel() ];
 		}
+		case SYSTEM_FIELD_TONEMAP:
+		{
+			static const char* curves[] = { "Default", "AgX", "Neutral" };
+			return curves[ idMath::ClampInt( 0, 2, r_tonemap.GetInteger() ) ];
+		}
+		case SYSTEM_FIELD_BLOOM:
+		{
+			static const char* levels[] = { "#str_swf_disabled", "Subtle", "Medium", "Strong" };
+			return levels[ R_BloomMenuLevel() ];
+		}
 		case SYSTEM_FIELD_RENDERMODE:
 		{
 			static const int numValues = 10;
@@ -1462,7 +1515,8 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 			originalAmbientDust != r_ambientDust.GetInteger() || originalSoftParticles != r_softParticles.GetInteger() ||
 			originalParticleTint != r_particleEnvTint.GetFloat() ||
 			originalParallax != r_parallaxOcclusion.GetInteger() || originalParallaxScale != r_parallaxDerivedScale.GetFloat() ||
-			originalSpecularAA != r_specularAA.GetFloat() )
+			originalSpecularAA != r_specularAA.GetFloat() ||
+			originalTonemap != r_tonemap.GetInteger() || originalBloom != r_bloom.GetFloat() )
 	{
 		return true;
 	}
