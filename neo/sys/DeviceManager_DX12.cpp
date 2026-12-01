@@ -448,29 +448,74 @@ bool DeviceManager_DX12::CreateDeviceAndSwapChain()
 	m_FullScreenDesc.Scaling = DXGI_MODE_SCALING_UNSPECIFIED;
 	m_FullScreenDesc.Windowed = !m_DeviceParams.startFullscreen;
 
+	// fork: HDR output. Windows composes an scRGB swap chain (linear FP16, BT.709 primaries, 1.0 = 80
+	// nits) onto an HDR display; use it only when the display the window is on is in HDR mode.
+	// The display is looked up before the swap chain exists, so an HDR swap chain is created FP16
+	// from the start: a swap chain created 8-bit and switched afterwards makes Windows treat the game
+	// as SDR and offer Auto HDR.
+	m_HdrOutput = false;
+	m_DisplayHDR = false;
+	m_DisplayMaxLuminance = 0.0f;
+	auto readOutput = [this]( IDXGIOutput* output ) -> bool
+	{
+		RefCountPtr<IDXGIOutput6> output6;
+		DXGI_OUTPUT_DESC1 outputDesc;
+		if( output && SUCCEEDED( output->QueryInterface( IID_PPV_ARGS( &output6 ) ) ) && SUCCEEDED( output6->GetDesc1( &outputDesc ) ) )
+		{
+			m_DisplayHDR = ( outputDesc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 );
+			m_DisplayMaxLuminance = outputDesc.MaxLuminance;
+			return true;
+		}
+		return false;
+	};
+
+	bool displayKnown = false;
+	{
+		const HMONITOR monitor = MonitorFromWindow( ( HWND )windowHandle, MONITOR_DEFAULTTONEAREST );
+		RefCountPtr<IDXGIAdapter> adapter;
+		for( UINT adapterNo = 0; !displayKnown && SUCCEEDED( pDxgiFactory->EnumAdapters( adapterNo, &adapter ) ); adapterNo++ )
+		{
+			RefCountPtr<IDXGIOutput> output;
+			for( UINT outputNo = 0; !displayKnown && SUCCEEDED( adapter->EnumOutputs( outputNo, &output ) ); outputNo++ )
+			{
+				DXGI_OUTPUT_DESC desc;
+				if( SUCCEEDED( output->GetDesc( &desc ) ) && desc.Monitor == monitor )
+				{
+					displayKnown = readOutput( output );
+				}
+				output = nullptr;
+			}
+			adapter = nullptr;
+		}
+	}
+
+	const DXGI_FORMAT sdrFormat = m_SwapChainDesc.Format;
+	if( r_hdrOutput.GetBool() && m_DisplayHDR )
+	{
+		m_SwapChainDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+	}
+
 	RefCountPtr<IDXGISwapChain1> pSwapChain1;
 	hr = pDxgiFactory->CreateSwapChainForHwnd( m_GraphicsQueue, ( HWND )windowHandle, &m_SwapChainDesc, &m_FullScreenDesc, nullptr, &pSwapChain1 );
+	if( FAILED( hr ) && m_SwapChainDesc.Format != sdrFormat )
+	{
+		m_SwapChainDesc.Format = sdrFormat;
+		hr = pDxgiFactory->CreateSwapChainForHwnd( m_GraphicsQueue, ( HWND )windowHandle, &m_SwapChainDesc, &m_FullScreenDesc, nullptr, &pSwapChain1 );
+	}
 	HR_RETURN( hr );
 
 	hr = pSwapChain1->QueryInterface( IID_PPV_ARGS( &m_SwapChain ) );
 	HR_RETURN( hr );
 
-	// fork: HDR output. Windows composes an scRGB swap chain (linear FP16, BT.709 primaries, 1.0 = 80
-	// nits) onto an HDR display; switch to it only when the display the window is on is in HDR mode
-	m_HdrOutput = false;
-	m_DisplayHDR = false;
-	m_DisplayMaxLuminance = 0.0f;
+	const bool createdFP16 = ( m_SwapChainDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT );
+
+	if( !displayKnown )
 	{
+		// the monitor lookup failed; ask the swap chain, and switch it to FP16 below if needed
 		RefCountPtr<IDXGIOutput> output;
-		RefCountPtr<IDXGIOutput6> output6;
-		if( SUCCEEDED( m_SwapChain->GetContainingOutput( &output ) ) && SUCCEEDED( output->QueryInterface( IID_PPV_ARGS( &output6 ) ) ) )
+		if( SUCCEEDED( m_SwapChain->GetContainingOutput( &output ) ) )
 		{
-			DXGI_OUTPUT_DESC1 outputDesc;
-			if( SUCCEEDED( output6->GetDesc1( &outputDesc ) ) )
-			{
-				m_DisplayHDR = ( outputDesc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 );
-				m_DisplayMaxLuminance = outputDesc.MaxLuminance;
-			}
+			readOutput( output );
 		}
 	}
 
@@ -478,7 +523,9 @@ bool DeviceManager_DX12::CreateDeviceAndSwapChain()
 	{
 		UINT support = 0;
 		const DXGI_COLOR_SPACE_TYPE scRGB = DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
-		if( SUCCEEDED( m_SwapChain->ResizeBuffers( m_SwapChainDesc.BufferCount, m_SwapChainDesc.Width, m_SwapChainDesc.Height, DXGI_FORMAT_R16G16B16A16_FLOAT, m_SwapChainDesc.Flags ) ) &&
+		const bool fp16 = ( m_SwapChainDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ) ||
+						  SUCCEEDED( m_SwapChain->ResizeBuffers( m_SwapChainDesc.BufferCount, m_SwapChainDesc.Width, m_SwapChainDesc.Height, DXGI_FORMAT_R16G16B16A16_FLOAT, m_SwapChainDesc.Flags ) );
+		if( fp16 &&
 				SUCCEEDED( m_SwapChain->CheckColorSpaceSupport( scRGB, &support ) ) && ( support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT ) &&
 				SUCCEEDED( m_SwapChain->SetColorSpace1( scRGB ) ) )
 		{
@@ -489,13 +536,14 @@ bool DeviceManager_DX12::CreateDeviceAndSwapChain()
 		else
 		{
 			// back to the SDR swap chain
+			m_SwapChainDesc.Format = sdrFormat;
 			hr = m_SwapChain->ResizeBuffers( m_SwapChainDesc.BufferCount, m_SwapChainDesc.Width, m_SwapChainDesc.Height, m_SwapChainDesc.Format, m_SwapChainDesc.Flags );
 			HR_RETURN( hr );
 			m_SwapChain->SetColorSpace1( DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 );
 		}
 	}
 
-	common->Printf( "HDR output        : %s (display %s, reports %.0f nits peak)\n", m_HdrOutput ? "on, scRGB" : ( r_hdrOutput.GetBool() ? "off, the display is not in HDR mode" : "off" ),
+	common->Printf( "HDR output        : %s (display %s, reports %.0f nits peak)\n", m_HdrOutput ? ( createdFP16 ? "on, scRGB" : "on, scRGB (switched after creation)" ) : ( r_hdrOutput.GetBool() ? "off, the display is not in HDR mode" : "off" ),
 					m_DisplayHDR ? "in HDR mode" : "SDR", m_DisplayMaxLuminance );
 
 	if( r_dxMaxFrameLatency.GetInteger() > 0 )
