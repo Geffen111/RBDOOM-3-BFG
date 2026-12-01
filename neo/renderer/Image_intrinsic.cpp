@@ -453,6 +453,99 @@ static void R_FlatNormalImage( idImage* image, nvrhi::ICommandList* commandList 
 
 /*
 ================
+R_DetailNormalImage
+
+fork: the tiling surface grains detail normals blend onto materials (detail_normal.inc.hlsl).
+Wrapping value noise, each octave's height in proportion to its cell size so every octave tilts the
+surface about as much. Pitted: square cells from 64 texels down to 4. Brushed: cells 32 to 64 times
+longer along u than along v, for fine streaks. x and y of each grain's unit normal (0.5 = flat):
+pitted in r and g, brushed in b and a, with mips.
+================
+*/
+static void R_DetailNormalImage( idImage* image, nvrhi::ICommandList* commandList )
+{
+	const int size = 256;
+	idList<byte> data;
+	data.SetNum( size * size * 4 );
+
+	idRandom random( 0x5eed );
+	for( int grain = 0; grain < 2; grain++ )
+	{
+		idList<float> height;
+		height.SetNum( size * size );
+		for( int i = 0; i < size * size; i++ )
+		{
+			height[i] = 0.0f;
+		}
+
+		// cells across u and v per octave: pitted 4x4 .. 64x64, brushed 2x64 .. 8x256
+		for( int octave = 0; octave < ( grain == 0 ? 5 : 3 ); octave++ )
+		{
+			const int cellsU = ( grain == 0 ) ? ( 4 << octave ) : ( 2 << octave );
+			const int cellsV = ( grain == 0 ) ? ( 4 << octave ) : ( 64 << octave );
+			const int cellW = size / cellsU;
+			const int cellH = size / cellsV;
+
+			idList<float> lattice;
+			lattice.SetNum( cellsU * cellsV );
+			for( int i = 0; i < lattice.Num(); i++ )
+			{
+				lattice[i] = random.CRandomFloat();
+			}
+
+			const float amplitude = float( Min( cellW, cellH ) );
+			for( int y = 0; y < size; y++ )
+			{
+				for( int x = 0; x < size; x++ )
+				{
+					const int cx = x / cellW;
+					const int cy = y / cellH;
+					float fx = float( x % cellW ) / cellW;
+					float fy = float( y % cellH ) / cellH;
+					fx = fx * fx * ( 3.0f - 2.0f * fx );
+					fy = fy * fy * ( 3.0f - 2.0f * fy );
+
+					const float a = lattice[ cy * cellsU + cx ];
+					const float b = lattice[ cy * cellsU + ( cx + 1 ) % cellsU ];
+					const float c = lattice[ ( ( cy + 1 ) % cellsV ) * cellsU + cx ];
+					const float d = lattice[ ( ( cy + 1 ) % cellsV ) * cellsU + ( cx + 1 ) % cellsU ];
+					const float top = a + ( b - a ) * fx;
+					const float bottom = c + ( d - c ) * fx;
+					height[ y * size + x ] += amplitude * ( top + ( bottom - top ) * fy );
+				}
+			}
+		}
+
+		// slopes, wrapping, scaled so their RMS is 0.35 (a strength of 1 tilts the surface by about 20 degrees)
+		idList<idVec2> slope;
+		slope.SetNum( size * size );
+		double sumSquares = 0.0;
+		for( int y = 0; y < size; y++ )
+		{
+			for( int x = 0; x < size; x++ )
+			{
+				const float dx = 0.5f * ( height[ y * size + ( x + 1 ) % size ] - height[ y * size + ( x + size - 1 ) % size ] );
+				const float dy = 0.5f * ( height[ ( ( y + 1 ) % size ) * size + x ] - height[ ( ( y + size - 1 ) % size ) * size + x ] );
+				slope[ y * size + x ] = idVec2( dx, dy );
+				sumSquares += dx * dx + dy * dy;
+			}
+		}
+		const float scale = 0.35f / Max( 1e-6f, idMath::Sqrt( float( sumSquares / ( size * size ) ) ) );
+
+		for( int i = 0; i < size * size; i++ )
+		{
+			idVec3 n( -slope[i].x * scale, -slope[i].y * scale, 1.0f );
+			n.Normalize();
+			data[ i * 4 + grain * 2 + 0 ] = byte( idMath::ClampInt( 0, 255, idMath::Ftoi( ( n.x * 0.5f + 0.5f ) * 255.0f + 0.5f ) ) );
+			data[ i * 4 + grain * 2 + 1 ] = byte( idMath::ClampInt( 0, 255, idMath::Ftoi( ( n.y * 0.5f + 0.5f ) * 255.0f + 0.5f ) ) );
+		}
+	}
+
+	image->GenerateImage( data.Ptr(), size, size, TF_DEFAULT, TR_REPEAT, TD_LOOKUP_TABLE_RGBA, commandList );
+}
+
+/*
+================
 R_CreateNoFalloffImage
 
 This is a solid white texture that is zero clamped.
@@ -1106,6 +1199,7 @@ void idImageManager::CreateIntrinsicImages()
 	cyanImage = ImageFromFunction( "_cyan", R_CyanImage );
 	redClayImage = ImageFromFunction( "_redClay", R_RedClayImage );
 	flatNormalMap = ImageFromFunction( "_flat", R_FlatNormalImage );
+	detailNormalImage = ImageFromFunction( "_detailNormal", R_DetailNormalImage );
 	alphaNotchImage = ImageFromFunction( "_alphaNotch", R_AlphaNotchImage );
 	fogImage = ImageFromFunction( "_fog", R_FogImage );
 	fogEnterImage = ImageFromFunction( "_fogEnter", R_FogEnterImage );

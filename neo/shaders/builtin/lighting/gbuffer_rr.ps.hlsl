@@ -47,6 +47,7 @@ Texture2D t_BaseColor			: register( t2 VK_DESCRIPTOR_SET( 1 ) );
 Texture2D t_Height				: register( t13 VK_DESCRIPTOR_SET( 1 ) );	// parallax occlusion height map
 
 #include "parallax.inc.hlsl"
+#include "detail_normal.inc.hlsl"
 
 SamplerState s_Material			: register( s0 VK_DESCRIPTOR_SET( 3 ) ); // (Wrap) Anisotropic sampler
 SamplerState s_LinearClamp		: register( s1 VK_DESCRIPTOR_SET( 3 ) ); // unused, part of the shared layout
@@ -156,6 +157,7 @@ void main( PS_IN fragment, out PS_OUT result )
 	localNormal.xy = bumpMap.wy - 0.5;
 	localNormal.z = sqrt( abs( dot( localNormal.xy, localNormal.xy ) - 0.25 ) );
 	localNormal = normalize( localNormal );
+	localNormal = ApplyDetailNormal( s_Material, bumpUV, localNormal, pc.rpSpecularAA );	// fork: detail normals
 
 	float3 globalNormal;
 	globalNormal.x = dot3( localNormal, fragment.texcoord4 );

@@ -1099,6 +1099,9 @@ idCVar r_parallaxDerivedScale( "r_parallaxDerivedScale", "0.5", CVAR_RENDERER | 
 idCVar r_parallaxDebug( "r_parallaxDebug", "0", CVAR_RENDERER | CVAR_BOOL, "show parallax height maps instead of the lit surfaces (shadow mapped lights only)" );
 // fork: specular anti-aliasing in the interaction and ambient (IBL) shaders
 idCVar r_specularAA( "r_specularAA", "1", CVAR_RENDERER | CVAR_FLOAT | CVAR_ARCHIVE, "specular anti-aliasing: widens a highlight where the surface's normal varies more within a pixel than the highlight is wide, so fine bumps stop shimmering. Scales the widening; 0 = off", 0.0f, 4.0f );
+idCVar r_detailNormal( "r_detailNormal", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "scales the detail normal grain of materials with a detailNormal line (0 = off)", 0.0f, 2.0f );
+idCVar r_detailNormalUntagged( "r_detailNormalUntagged", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "pitted detail normal grain on world materials without a detailNormal line (0 = none)", 0.0f, 2.0f );
+idCVar r_detailNormalScale( "r_detailNormalScale", "8", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "repeats of the r_detailNormalUntagged grain per repeat of the material's bump map", 0.25f, 64.0f );
 idCVar r_specularAAMax( "r_specularAAMax", "0.18", CVAR_RENDERER | CVAR_FLOAT, "the most specular anti-aliasing may add to GGX alpha squared", 0.0f, 1.0f );
 idCVar r_parallaxMinSteps( "r_parallaxMinSteps", "8", CVAR_RENDERER | CVAR_INTEGER, "fewest parallax occlusion ray steps, used looking straight at a surface", 1, 64 );
 const int INTERACTION_TEXUNIT_SPECULAR_CUBE1 = 8;
@@ -1793,7 +1796,34 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 
 	// fork: specular anti-aliasing
 	{
-		const idVec4 specularAA( r_specularAA.GetFloat(), r_specularAAMax.GetFloat(), 0.0f, 0.0f );
+		// fork: detail normals ride in zw (detail_normal.inc.hlsl): z = strength, negative for the brushed
+		// grain; w = repeats, negative to brush along v. A material's detailNormal line, else the untagged
+		// grain on world materials only (models' UV atlases would scatter it).
+		float detailStrength = 0.0f;
+		float detailScale = r_detailNormalScale.GetFloat();
+		const idMaterial* detailMaterial = ( din->surf != NULL ) ? din->surf->material : NULL;
+		if( detailMaterial != NULL && !r_skipBump.GetBool() )
+		{
+			if( detailMaterial->GetDetailNormalType() != idMaterial::DN_NONE )
+			{
+				detailStrength = detailMaterial->GetDetailNormalStrength() * r_detailNormal.GetFloat();
+				detailScale = detailMaterial->GetDetailNormalScale();
+				if( detailMaterial->GetDetailNormalType() != idMaterial::DN_PITTED )
+				{
+					detailStrength = -detailStrength;
+				}
+				if( detailMaterial->GetDetailNormalType() == idMaterial::DN_BRUSHED_V )
+				{
+					detailScale = -detailScale;
+				}
+			}
+			else if( idStr::Icmpn( detailMaterial->GetName(), "textures/", 9 ) == 0 )
+			{
+				detailStrength = r_detailNormalUntagged.GetFloat();
+			}
+		}
+
+		const idVec4 specularAA( r_specularAA.GetFloat(), r_specularAAMax.GetFloat(), detailStrength, detailScale );
 		SetFragmentParm( RENDERPARM_SPECULAR_AA, specularAA.ToFloatPtr() );
 	}
 

@@ -41,6 +41,7 @@ Texture2D t_BaseColor			: register( t2 VK_DESCRIPTOR_SET( 1 ) );
 Texture2D				t_Height			: register( t13 VK_DESCRIPTOR_SET( 1 ) );	// fork: parallax occlusion height map
 
 #include "parallax.inc.hlsl"
+#include "detail_normal.inc.hlsl"
 
 Texture2D t_BrdfLut				: register( t3 VK_DESCRIPTOR_SET( 2 ) );
 Texture2D t_Ssao				: register( t4 VK_DESCRIPTOR_SET( 2 ) );
@@ -134,6 +135,7 @@ void main( PS_IN fragment, out PS_OUT result )
 #endif
 	localNormal.z = sqrt( abs( dot( localNormal.xy, localNormal.xy ) - 0.25 ) );
 	localNormal = normalize( localNormal );
+	localNormal = ApplyDetailNormal( s_Material, bumpUV, localNormal, pc.rpSpecularAA );	// fork: detail normals
 
 	float3 globalNormal;
 	globalNormal.x = dot3( localNormal, fragment.texcoord4 );

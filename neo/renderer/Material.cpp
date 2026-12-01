@@ -127,6 +127,9 @@ void idMaterial::CommonInit()
 	parallaxDeriveImage = NULL;
 	parallaxDepthScale = 1.0f;
 	parallaxImageName.Clear();
+	detailNormalType = DN_NONE;
+	detailNormalStrength = 0.0f;
+	detailNormalScale = 8.0f;
 	fastPathBumpImage = NULL;
 	fastPathDiffuseImage = NULL;
 	fastPathSpecularImage = NULL;
@@ -2879,6 +2882,51 @@ void idMaterial::ParseMaterial( idLexer& src )
 		else if( !token.Icmp( "renderbump" ) )
 		{
 			src.ParseRestOfLine( renderBump );
+			continue;
+		}
+		// fork: detail normals, "detailNormal <pitted | brushedU | brushedV> <strength> [repeats per bump map repeat]"
+		else if( !token.Icmp( "detailNormal" ) )
+		{
+			idToken typeToken;
+			if( !src.ReadTokenOnLine( &typeToken ) )
+			{
+				common->Warning( "material '%s': detailNormal needs a type and a strength", GetName() );
+				continue;
+			}
+
+			if( !typeToken.Icmp( "pitted" ) )
+			{
+				detailNormalType = DN_PITTED;
+			}
+			else if( !typeToken.Icmp( "brushedU" ) )
+			{
+				detailNormalType = DN_BRUSHED_U;
+			}
+			else if( !typeToken.Icmp( "brushedV" ) )
+			{
+				detailNormalType = DN_BRUSHED_V;
+			}
+			else
+			{
+				common->Warning( "material '%s': unknown detailNormal type '%s'", GetName(), typeToken.c_str() );
+				src.SkipRestOfLine();
+				continue;
+			}
+
+			detailNormalStrength = idMath::ClampFloat( 0.0f, 2.0f, src.ParseFloat() );
+
+			idToken scaleToken;
+			if( src.ReadTokenOnLine( &scaleToken ) )
+			{
+				if( scaleToken.type == TT_NUMBER )
+				{
+					detailNormalScale = idMath::ClampFloat( 0.25f, 64.0f, scaleToken.GetFloatValue() );
+				}
+				else
+				{
+					src.UnreadToken( &scaleToken );
+				}
+			}
 			continue;
 		}
 		// fork: parallax occlusion height map, "parallaxmap <image program> [depth scale]"

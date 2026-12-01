@@ -534,6 +534,21 @@ public:
 	{
 		return parallaxDepthScale;
 	}
+	// fork: detail normals from a "detailNormal <pitted | brushedU | brushedV> <strength> [scale]" line;
+	// DN_NONE when the material has none
+	enum detailNormalType_t { DN_NONE, DN_PITTED, DN_BRUSHED_U, DN_BRUSHED_V };
+	detailNormalType_t	GetDetailNormalType() const
+	{
+		return detailNormalType;
+	}
+	float				GetDetailNormalStrength() const
+	{
+		return detailNormalStrength;
+	}
+	float				GetDetailNormalScale() const
+	{
+		return detailNormalScale;
+	}
 	idImage* 			GetFastPathDiffuseImage() const
 	{
 		return fastPathDiffuseImage;
@@ -1020,6 +1035,10 @@ private:
 	idImage* 			parallaxDeriveImage;	// fork: or the bump map to derive one from
 	float				parallaxDepthScale;
 	idStr				parallaxImageName;	// from a parallaxmap line, loaded once the material is parsed
+
+	detailNormalType_t	detailNormalType;	// fork: detail normal grain
+	float				detailNormalStrength;
+	float				detailNormalScale;
 
 	idImage* 			fastPathBumpImage;	// if any of these are set, they all will be
 	idImage* 			fastPathDiffuseImage;

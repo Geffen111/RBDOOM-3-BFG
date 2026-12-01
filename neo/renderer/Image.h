@@ -593,6 +593,7 @@ public:
 	void				CreateIntrinsicImages();
 	idImage* 			defaultImage;
 	idImage* 			flatNormalMap;				// 128 128 255 in all pixels
+	idImage* 			detailNormalImage;			// fork: tiling surface grain for detail normals, t14 of the material set
 	idImage* 			alphaNotchImage;			// 2x1 texture with just 1110 and 1111 with point sampling
 	idImage* 			whiteImage;					// full of 0xff
 	idImage* 			blackImage;					// full of 0x00
