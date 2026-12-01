@@ -34,6 +34,7 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "Common_local.h"
 #include "../renderer/Image.h"
+#include "../renderer/Streamline.h"
 
 // RB begin
 #if defined(USE_DOOMCLASSIC)
@@ -634,6 +635,8 @@ void idCommonLocal::Frame()
 		if( com_smp.GetBool() && com_editors == 0 )
 		{
 			renderCommands = renderSystem->SwapCommandBuffers( &time_frontend, &time_backend, &time_moc, &time_gpu, &stats_backend, &stats_frontend );
+			// fork: the commands the game thread built last frame
+			SL_CommandsTaken( true );
 		}
 		else
 		{
@@ -789,6 +792,9 @@ void idCommonLocal::Frame()
 			numGameFrames = 0;
 		}
 
+		// fork: NVIDIA Reflex waits here for the best time to read input and start the frame
+		SL_SimulationStart();
+
 		//--------------------------------------------
 		// It would be better to push as much of this as possible
 		// either before or after the renderSystem->SwapCommandBuffers(),
@@ -898,13 +904,16 @@ void idCommonLocal::Frame()
 			// in non-smp mode, run the commands we just generated, instead of
 			// frame-delayed ones from a background thread
 			renderCommands = renderSystem->SwapCommandBuffers_FinishCommandBuffers();
+			SL_CommandsTaken( false );
 		}
 
 		//----------------------------------------
 		// Run the render back end, getting the GPU busy with new commands
 		// ASAP to minimize the pipeline bubble.
 		//----------------------------------------
+		SL_RenderStart();
 		renderSystem->RenderCommandBuffers( renderCommands );
+		SL_RenderEnd();
 		if( com_sleepRender.GetInteger() > 0 )
 		{
 			// debug tool to test frame adaption
@@ -915,6 +924,7 @@ void idCommonLocal::Frame()
 		// make sure the game / draw thread has completed
 		// This may block if the game is taking longer than the render back end
 		gameThread.WaitForThread();
+		SL_SimulationEnd();
 
 		// SRS - Use finishSyncTime_EndFrame to record timing just after gameThread.WaitForThread()
 		frameTiming.finishSyncTime_EndFrame = Sys_Microseconds();

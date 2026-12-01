@@ -235,6 +235,9 @@ void idRenderBackend::Init()
 	currentContactDepth = nullptr;
 	currentShadowMask = nullptr;
 	currentDecalBuffer = nullptr;
+	frameGenMotionView = nullptr;
+	frameGenView = nullptr;
+	frameGenMotionValid = false;
 
 	// Maximum resolution of one tile within tiled shadow map. Resolution must be power of two and
 	// square, since quad-tree for managing tiles will not work correctly otherwise. Furthermore
@@ -314,6 +317,8 @@ void idRenderBackend::Shutdown()
 		delete dlssPass;
 		dlssPass = nullptr;
 	}
+
+	frameGenHudless = nullptr;
 
 	if( rtReflectionsPass )
 	{

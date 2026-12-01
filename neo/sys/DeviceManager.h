@@ -171,7 +171,8 @@ protected:
 	int m_RequestedVSync = 0;
 
 	// fork: HDR output, decided when the swap chain is created
-	bool m_HdrOutput = false;				// the swap chain is scRGB (linear FP16, 1.0 = 80 nits)
+	bool m_HdrOutput = false;				// the swap chain is scRGB (linear FP16, 1.0 = 80 nits), or HDR10 when m_HdrOutputPQ
+	bool m_HdrOutputPQ = false;				// HDR10 instead (10 bit PQ, BT.2020): DLSS Frame Generation does not take scRGB
 	bool m_DisplayHDR = false;				// the window's display is in HDR mode
 	float m_DisplayMaxLuminance = 0.0f;		// what the display reports as its peak, in nits; 0 = unknown
 
@@ -203,6 +204,10 @@ public:
 	bool IsHDROutput() const
 	{
 		return m_HdrOutput;
+	}
+	bool IsHDROutputPQ() const
+	{
+		return m_HdrOutput && m_HdrOutputPQ;
 	}
 	bool IsDisplayHDR() const
 	{

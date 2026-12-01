@@ -1373,6 +1373,8 @@ public:
 			SYSTEM_FIELD_ANTIALIASING,
 			SYSTEM_FIELD_DLSS,				// fork: NVIDIA DLSS mode
 			SYSTEM_FIELD_DLSS_RR,			// fork: DLSS Ray Reconstruction
+			SYSTEM_FIELD_REFLEX,			// fork: NVIDIA Reflex (Streamline)
+			SYSTEM_FIELD_FRAME_GEN,			// fork: DLSS Frame Generation (Streamline)
 			SYSTEM_FIELD_RT_SHADOWS,		// fork: ray traced shadows
 			SYSTEM_FIELD_RT_SHADOW_SOFTNESS,
 			SYSTEM_FIELD_SHADOW_DENOISE,	// fork: soft shadow denoiser on any GPU
@@ -1450,6 +1452,8 @@ public:
 		int originalRTAO;
 		int originalRTGI;
 		int originalHDROutput;
+		int originalReflex;
+		int originalFrameGen;
 		float originalRTShadowSoftness;
 		int originalVolumetricFog;
 		float originalVolumetricFogDensity;

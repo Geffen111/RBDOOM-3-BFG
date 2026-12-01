@@ -71,6 +71,12 @@ set(NGX_SDK_PATH "" CACHE PATH "Root of your own NVIDIA DLSS SDK download from g
 option(NGX_DEV_DLL
 		"Copy the DLSS SDK development DLL (with the CTRL+ALT+F12 debug overlay) instead of the release DLL next to the exe" OFF)
 
+# fork: NVIDIA Reflex and DLSS Frame Generation
+option(USE_STREAMLINE
+		"Build optional NVIDIA Reflex and DLSS Frame Generation support against your own copy of the NVIDIA Streamline SDK (not included, Windows + DX12 only)" OFF)
+
+set(STREAMLINE_SDK_PATH "" CACHE PATH "Root of your own NVIDIA Streamline SDK download from github.com/NVIDIA-RTX/Streamline/releases (contains include/ and bin/x64/)")
+
 option(OPTICK
 		"Enable profiling with Optick" OFF)
 
@@ -1122,6 +1128,22 @@ if(MSVC)
 		add_definitions(-DUSE_NGX)
 		set_source_files_properties(renderer/Passes/DLSSPass.cpp PROPERTIES INCLUDE_DIRECTORIES "${NGX_SDK_PATH}/include")
 	endif()
+
+	# fork: optional NVIDIA Reflex and DLSS Frame Generation through NVIDIA Streamline. The SDK is never
+	# part of this repository: only the two win_streamline files read its headers from STREAMLINE_SDK_PATH,
+	# nothing links against it, and its NVIDIA-signed DLLs are loaded at run time when the game asks for them.
+	if(USE_STREAMLINE)
+		if(NOT USE_DX12)
+			message(FATAL_ERROR "USE_STREAMLINE requires USE_DX12")
+		endif()
+		if(NOT EXISTS "${STREAMLINE_SDK_PATH}/include/sl.h")
+			message(FATAL_ERROR "USE_STREAMLINE: set STREAMLINE_SDK_PATH to your NVIDIA Streamline SDK folder (no include/sl.h under \"${STREAMLINE_SDK_PATH}\")")
+		endif()
+		message(STATUS "Streamline: using NVIDIA Streamline SDK from ${STREAMLINE_SDK_PATH}")
+		add_definitions(-DUSE_STREAMLINE)
+		list(APPEND WIN32_SOURCES sys/win32/win_streamline.cpp sys/win32/win_streamline_security.cpp)
+		set_source_files_properties(sys/win32/win_streamline.cpp sys/win32/win_streamline_security.cpp PROPERTIES INCLUDE_DIRECTORIES "${STREAMLINE_SDK_PATH}/include")
+	endif()
 	
 	if(OPENAL)
 		add_definitions(-DUSE_OPENAL)
@@ -1207,6 +1229,8 @@ if(MSVC)
 		list(REMOVE_ITEM RBDOOM3_PRECOMPILED_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/renderer/DXT/DXTDecoder.cpp)
 		list(REMOVE_ITEM RBDOOM3_PRECOMPILED_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/renderer/DXT/DXTEncoder.cpp)
 		list(REMOVE_ITEM RBDOOM3_PRECOMPILED_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/renderer/DXT/DXTEncoder_SSE2.cpp)
+		# fork: Streamline's signature check is built without the engine's headers
+		list(REMOVE_ITEM RBDOOM3_PRECOMPILED_SOURCES sys/win32/win_streamline_security.cpp)
 	
 		#foreach( src_file ${RBDOOM3_PRECOMPILED_SOURCES} )
 		#	message(STATUS "-include precompiled.h for ${src_file}")
@@ -1275,6 +1299,14 @@ if(MSVC)
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NGX_SDK_PATH}/lib/Windows_x86_64/${NGX_DLL_FLAVOUR}/nvngx_dlss.dll" "$<TARGET_FILE_DIR:${APP_NAME}>"
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NGX_SDK_PATH}/lib/Windows_x86_64/${NGX_DLL_FLAVOUR}/nvngx_dlssd.dll" "$<TARGET_FILE_DIR:${APP_NAME}>"
 			COMMENT "Copying nvngx_dlss.dll and nvngx_dlssd.dll (Ray Reconstruction, ${NGX_DLL_FLAVOUR}) next to the executable")
+	endif()
+
+	if(USE_STREAMLINE)
+		# the signed production DLLs: the interposer, its common plugin, Reflex, PC latency and frame generation
+		set(STREAMLINE_BIN "${STREAMLINE_SDK_PATH}/bin/x64")
+		add_custom_command(TARGET ${APP_NAME} POST_BUILD
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${STREAMLINE_BIN}/sl.interposer.dll" "${STREAMLINE_BIN}/sl.common.dll" "${STREAMLINE_BIN}/sl.reflex.dll" "${STREAMLINE_BIN}/sl.pcl.dll" "${STREAMLINE_BIN}/sl.dlss_g.dll" "${STREAMLINE_BIN}/nvngx_dlssg.dll" "$<TARGET_FILE_DIR:${APP_NAME}>"
+			COMMENT "Copying the Streamline DLLs (Reflex, DLSS Frame Generation) next to the executable")
 	endif()
 		
 	# set MSVC default debug directory on executable	
@@ -1365,6 +1397,8 @@ else()
 		list(REMOVE_ITEM RBDOOM3_PRECOMPILED_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/renderer/DXT/DXTDecoder.cpp)
 		list(REMOVE_ITEM RBDOOM3_PRECOMPILED_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/renderer/DXT/DXTEncoder.cpp)
 		list(REMOVE_ITEM RBDOOM3_PRECOMPILED_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/renderer/DXT/DXTEncoder_SSE2.cpp)
+		# fork: Streamline's signature check is built without the engine's headers
+		list(REMOVE_ITEM RBDOOM3_PRECOMPILED_SOURCES sys/win32/win_streamline_security.cpp)
 
 		foreach( src_file ${RBDOOM3_PRECOMPILED_SOURCES} )
 			#message(STATUS "-include precompiled.h for ${src_file}")

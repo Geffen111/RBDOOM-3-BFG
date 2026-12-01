@@ -468,6 +468,14 @@ private:
 	nvrhi::ITexture*				currentContactDepth;	// fork: scene depth for contact shadows, t15; nullptr when not built
 	nvrhi::ITexture*				currentShadowMask;		// fork: denoised ray traced shadow of the light being drawn, t16
 	nvrhi::ITexture*				currentDecalBuffer;		// fork: this view's decal surface detail, t17 of the material set
+
+	// fork: DLSS Frame Generation inputs for this frame (renderer/Streamline.h)
+	nvrhi::TextureHandle			frameGenHudless;		// the back buffer before any GUI, kept until the present
+	const viewDef_t*				frameGenMotionView;		// the view the motion vector pass last ran for
+	idRenderMatrix					frameGenClipToPrevClip;	// its current to previous clip space, unjittered
+	int								frameGenRenderRect[4];	// its area in the depth and motion vector images: x, y, width, height
+	bool							frameGenMotionValid;	// it had history
+	const viewDef_t*				frameGenView;			// the main view, waiting for the first GUI view to give its inputs
 	idVec4							rtAtlasOffset1;			// current light's rpShadowAtlasOffsets[1], kept to add the entity id
 	bool							viewUpscaledToWindow;	// this view's scene colour now fills _taaResolved at the window size
 
@@ -494,6 +502,7 @@ public:
 	nvrhi::ITexture*	GetShadowMaskTexture();
 	nvrhi::ITexture*				GetDecalBufferTexture();
 	void							DrawDecalBuffer( const drawSurf_t* const* drawSurfs, int numDrawSurfs );	// fork: decal surface detail
+	void							SubmitFrameGenInputs();	// fork: DLSS Frame Generation
 	CommonRenderPasses& GetCommonPasses()
 	{
 		return commonPasses;

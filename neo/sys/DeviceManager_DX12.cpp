@@ -30,6 +30,7 @@
 #include "renderer/RenderSystem.h"
 #include "framework/Common_local.h"
 #include <sys/DeviceManager.h>
+#include "renderer/Streamline.h"
 
 #include <Windows.h>
 #include <dxgi1_6.h>
@@ -56,6 +57,7 @@ idCVar r_dxUsePushConstants( "r_dxUsePushConstants", "0", CVAR_RENDERER | CVAR_B
 class DeviceManager_DX12 : public DeviceManager
 {
 	RefCountPtr<ID3D12Device>                   m_Device12;
+	RefCountPtr<ID3D12Device>                   m_SlProxyDevice;	// fork: Streamline's wrapper, for creating queues
 	RefCountPtr<ID3D12CommandQueue>             m_GraphicsQueue;
 	RefCountPtr<ID3D12CommandQueue>             m_ComputeQueue;
 	RefCountPtr<ID3D12CommandQueue>             m_CopyQueue;
@@ -339,6 +341,9 @@ bool DeviceManager_DX12::CreateDeviceAndSwapChain()
 		pDebug->EnableDebugLayer();
 	}
 
+	// fork: NVIDIA Reflex and DLSS Frame Generation, when asked for (renderer/Streamline.h)
+	SL_Init();
+
 	RefCountPtr<IDXGIFactory2> pDxgiFactory;
 	UINT dxgiFactoryFlags = m_DeviceParams.enableDebugRuntime ? DXGI_CREATE_FACTORY_DEBUG : 0;
 	hr = CreateDXGIFactory2( dxgiFactoryFlags, IID_PPV_ARGS( &pDxgiFactory ) );
@@ -416,19 +421,57 @@ bool DeviceManager_DX12::CreateDeviceAndSwapChain()
 
 	targetAdapter->QueryInterface( IID_PPV_ARGS( &m_DxgiAdapter ) );
 
+	// fork: Streamline sees the device, the queues and the swap chain through its wrappers of the
+	// device and the factory; everything else keeps using the engine's own objects
+	ID3D12Device* queueDevice = m_Device12;
+	if( SL_IsActive() )
+	{
+		SL_SetDevice( m_Device12 );
+
+		ID3D12Device* proxyDevice = m_Device12;
+		proxyDevice->AddRef();
+		if( SL_UpgradeInterface( ( void** )&proxyDevice ) )
+		{
+			m_SlProxyDevice.Attach( proxyDevice );
+			queueDevice = proxyDevice;
+		}
+		else
+		{
+			proxyDevice->Release();
+		}
+
+		IDXGIFactory2* proxyFactory = pDxgiFactory;
+		proxyFactory->AddRef();
+		if( SL_UpgradeInterface( ( void** )&proxyFactory ) )
+		{
+			pDxgiFactory.Attach( proxyFactory );
+		}
+		else
+		{
+			proxyFactory->Release();
+		}
+	}
+
+	// the frame generation pacer owns the frame latency waitable object (Streamline's DLSS-G guide, 12.1)
+	if( SL_FrameGenLoaded() )
+	{
+		m_SwapChainDesc.Flags &= ~DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+	}
+	const bool useFrameLatencyWaitable = ( m_SwapChainDesc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT ) != 0;
+
 	D3D12_COMMAND_QUEUE_DESC queueDesc;
 	ZeroMemory( &queueDesc, sizeof( queueDesc ) );
 	queueDesc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
 	queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
 	queueDesc.NodeMask = 1;
-	hr = m_Device12->CreateCommandQueue( &queueDesc, IID_PPV_ARGS( &m_GraphicsQueue ) );
+	hr = queueDevice->CreateCommandQueue( &queueDesc, IID_PPV_ARGS( &m_GraphicsQueue ) );
 	HR_RETURN( hr );
 	m_GraphicsQueue->SetName( L"Graphics Queue" );
 
 	if( m_DeviceParams.enableComputeQueue )
 	{
 		queueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
-		hr = m_Device12->CreateCommandQueue( &queueDesc, IID_PPV_ARGS( &m_ComputeQueue ) );
+		hr = queueDevice->CreateCommandQueue( &queueDesc, IID_PPV_ARGS( &m_ComputeQueue ) );
 		HR_RETURN( hr );
 		m_ComputeQueue->SetName( L"Compute Queue" );
 	}
@@ -436,7 +479,7 @@ bool DeviceManager_DX12::CreateDeviceAndSwapChain()
 	if( m_DeviceParams.enableCopyQueue )
 	{
 		queueDesc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
-		hr = m_Device12->CreateCommandQueue( &queueDesc, IID_PPV_ARGS( &m_CopyQueue ) );
+		hr = queueDevice->CreateCommandQueue( &queueDesc, IID_PPV_ARGS( &m_CopyQueue ) );
 		HR_RETURN( hr );
 		m_CopyQueue->SetName( L"Copy Queue" );
 	}
@@ -489,10 +532,15 @@ bool DeviceManager_DX12::CreateDeviceAndSwapChain()
 		}
 	}
 
+	// fork: DLSS Frame Generation takes HDR10 (10 bit PQ, BT.2020) but not scRGB
+	m_HdrOutputPQ = SL_FrameGenLoaded();
+	const DXGI_FORMAT hdrFormat = m_HdrOutputPQ ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R16G16B16A16_FLOAT;
+	const DXGI_COLOR_SPACE_TYPE hdrColorSpace = m_HdrOutputPQ ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
+
 	const DXGI_FORMAT sdrFormat = m_SwapChainDesc.Format;
 	if( r_hdrOutput.GetBool() && m_DisplayHDR )
 	{
-		m_SwapChainDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+		m_SwapChainDesc.Format = hdrFormat;
 	}
 
 	RefCountPtr<IDXGISwapChain1> pSwapChain1;
@@ -507,7 +555,7 @@ bool DeviceManager_DX12::CreateDeviceAndSwapChain()
 	hr = pSwapChain1->QueryInterface( IID_PPV_ARGS( &m_SwapChain ) );
 	HR_RETURN( hr );
 
-	const bool createdFP16 = ( m_SwapChainDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT );
+	const bool createdFP16 = ( m_SwapChainDesc.Format == hdrFormat );
 
 	if( !displayKnown )
 	{
@@ -522,15 +570,14 @@ bool DeviceManager_DX12::CreateDeviceAndSwapChain()
 	if( r_hdrOutput.GetBool() && m_DisplayHDR )
 	{
 		UINT support = 0;
-		const DXGI_COLOR_SPACE_TYPE scRGB = DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
-		const bool fp16 = ( m_SwapChainDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ) ||
-						  SUCCEEDED( m_SwapChain->ResizeBuffers( m_SwapChainDesc.BufferCount, m_SwapChainDesc.Width, m_SwapChainDesc.Height, DXGI_FORMAT_R16G16B16A16_FLOAT, m_SwapChainDesc.Flags ) );
+		const bool fp16 = ( m_SwapChainDesc.Format == hdrFormat ) ||
+						  SUCCEEDED( m_SwapChain->ResizeBuffers( m_SwapChainDesc.BufferCount, m_SwapChainDesc.Width, m_SwapChainDesc.Height, hdrFormat, m_SwapChainDesc.Flags ) );
 		if( fp16 &&
-				SUCCEEDED( m_SwapChain->CheckColorSpaceSupport( scRGB, &support ) ) && ( support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT ) &&
-				SUCCEEDED( m_SwapChain->SetColorSpace1( scRGB ) ) )
+				SUCCEEDED( m_SwapChain->CheckColorSpaceSupport( hdrColorSpace, &support ) ) && ( support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT ) &&
+				SUCCEEDED( m_SwapChain->SetColorSpace1( hdrColorSpace ) ) )
 		{
-			m_SwapChainDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-			m_DeviceParams.swapChainFormat = nvrhi::Format::RGBA16_FLOAT;
+			m_SwapChainDesc.Format = hdrFormat;
+			m_DeviceParams.swapChainFormat = m_HdrOutputPQ ? nvrhi::Format::R10G10B10A2_UNORM : nvrhi::Format::RGBA16_FLOAT;
 			m_HdrOutput = true;
 		}
 		else
@@ -543,10 +590,12 @@ bool DeviceManager_DX12::CreateDeviceAndSwapChain()
 		}
 	}
 
-	common->Printf( "HDR output        : %s (display %s, reports %.0f nits peak)\n", m_HdrOutput ? ( createdFP16 ? "on, scRGB" : "on, scRGB (switched after creation)" ) : ( r_hdrOutput.GetBool() ? "off, the display is not in HDR mode" : "off" ),
+	const char* hdrKind = m_HdrOutputPQ ? "HDR10" : "scRGB";
+	common->Printf( "HDR output        : %s%s (display %s, reports %.0f nits peak)\n", m_HdrOutput ? "on, " : ( r_hdrOutput.GetBool() ? "off, the display is not in HDR mode" : "off" ),
+					m_HdrOutput ? va( "%s%s", hdrKind, createdFP16 ? "" : " (switched after creation)" ) : "",
 					m_DisplayHDR ? "in HDR mode" : "SDR", m_DisplayMaxLuminance );
 
-	if( r_dxMaxFrameLatency.GetInteger() > 0 )
+	if( useFrameLatencyWaitable && r_dxMaxFrameLatency.GetInteger() > 0 )
 	{
 		hr = m_SwapChain->SetMaximumFrameLatency( r_dxMaxFrameLatency.GetInteger() );
 		HR_RETURN( hr );
@@ -616,6 +665,11 @@ void DeviceManager_DX12::DestroyDeviceAndSwapChain()
 	m_SwapChainBuffers.clear();
 
 	m_SwapChain = nullptr;
+
+	// fork: Streamline before the device and queues it knows
+	SL_Shutdown();
+	m_SlProxyDevice = nullptr;
+
 	m_GraphicsQueue = nullptr;
 	m_ComputeQueue = nullptr;
 	m_CopyQueue = nullptr;
@@ -682,6 +736,9 @@ void DeviceManager_DX12::ResizeSwapChain()
 	{
 		return;
 	}
+
+	// fork: frame generation must be off while the swap chain changes
+	SL_BeforeSwapChainChange();
 
 	const HRESULT hr = m_SwapChain->ResizeBuffers( m_DeviceParams.swapChainBufferCount,
 					   m_DeviceParams.backBufferWidth,
@@ -761,7 +818,10 @@ void DeviceManager_DX12::Present()
 	OPTICK_TAG( "Frame", idLib::frameNumber - 1 );
 
 	// SRS - Don't change m_DeviceParams.vsyncEnabled here, simply test for vsync mode 2 to set DXGI SyncInterval
+	// fork: Reflex's present markers, and frame generation decided for this present
+	SL_PresentStart();
 	m_SwapChain->Present( m_DeviceParams.vsyncEnabled == 2 ? 1 : 0, presentFlags );
+	SL_PresentEnd();
 
 	if( m_frameLatencyWaitableObject )
 	{

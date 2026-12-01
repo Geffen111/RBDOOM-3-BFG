@@ -75,6 +75,12 @@ extern idCVar r_rtgi;
 extern idCVar r_hdrOutput;
 bool R_HDROutput();
 bool R_HDRDisplayIsHDR();
+bool R_StreamlineBuilt();
+bool R_StreamlineActive();
+bool R_FrameGenLoaded();
+bool R_FrameGenRequested();
+extern idCVar r_reflex;
+extern idCVar r_frameGen;
 
 // the menu's volumetric fog setting: 0 off, then light, medium and heavy by density
 static int R_VolumetricFogMenuLevel()
@@ -244,6 +250,22 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler* data )
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_DLSS_RR );
 	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
 	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_DLSS_RR );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "NVIDIA Reflex" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_REFLEX );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_REFLEX );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Frame Generation" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_FRAME_GEN );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_FRAME_GEN );
 	options->AddChild( control );
 
 	control = new( TAG_SWF ) idMenuWidget_ControlButton();
@@ -755,6 +777,8 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData
 	originalRTAO = r_rtao.GetInteger();
 	originalRTGI = r_rtgi.GetInteger();
 	originalHDROutput = r_hdrOutput.GetInteger();
+	originalReflex = r_reflex.GetInteger();
+	originalFrameGen = r_frameGen.GetInteger();
 	originalRTShadowSoftness = r_rtShadowsLightRadius.GetFloat();
 	originalVolumetricFog = r_volumetricFog.GetInteger();
 	originalVolumetricFogDensity = r_volumetricFogDensity.GetFloat();
@@ -809,6 +833,19 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsRestar
 	if( originalHDROutput != r_hdrOutput.GetInteger() )
 	{
 		return true;
+	}
+
+	// fork: Streamline, and its frame generation plugin, are loaded at start up
+	if( R_StreamlineBuilt() && ( originalReflex != r_reflex.GetInteger() || originalFrameGen != r_frameGen.GetInteger() ) )
+	{
+		if( !R_StreamlineActive() && ( r_reflex.GetInteger() > 0 || r_frameGen.GetInteger() > 0 ) )
+		{
+			return true;
+		}
+		if( R_StreamlineActive() && r_frameGen.GetInteger() >= 2 && !R_FrameGenRequested() )
+		{
+			return true;
+		}
 	}
 
 	if( originalFramerate != com_engineHz.GetInteger() )
@@ -917,6 +954,28 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 			static const int numValues = 3;
 			static const int values[numValues] = { 0, 1, 2 };
 			r_swapInterval.SetInteger( AdjustOption( r_swapInterval.GetInteger(), values, numValues, adjustAmount ) );
+			break;
+		}
+		case SYSTEM_FIELD_REFLEX:
+		{
+			if( !R_StreamlineBuilt() || !idStr::Icmp( r_graphicsAPI.GetString(), "vulkan" ) )
+			{
+				break;
+			}
+			static const int numValues = 3;
+			static const int values[numValues] = { 0, 1, 2 };
+			r_reflex.SetInteger( AdjustOption( r_reflex.GetInteger(), values, numValues, adjustAmount ) );
+			break;
+		}
+		case SYSTEM_FIELD_FRAME_GEN:
+		{
+			if( !R_StreamlineBuilt() || !idStr::Icmp( r_graphicsAPI.GetString(), "vulkan" ) )
+			{
+				break;
+			}
+			static const int numValues = 6;
+			static const int values[numValues] = { 0, 2, 3, 4, 5, 6 };
+			r_frameGen.SetInteger( AdjustOption( r_frameGen.GetInteger(), values, numValues, adjustAmount ) );
 			break;
 		}
 		case SYSTEM_FIELD_HDR_OUTPUT:
@@ -1341,6 +1400,57 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 				return "#str_swf_disabled";
 			}
 
+		case SYSTEM_FIELD_REFLEX:
+		{
+			if( !R_StreamlineBuilt() )
+			{
+				return "Not in this build";
+			}
+			if( !idStr::Icmp( r_graphicsAPI.GetString(), "vulkan" ) )
+			{
+				return "DirectX 12 only";
+			}
+			static const char* modes[] = { "#str_swf_disabled", "#str_swf_enabled", "On + Boost" };
+			const int mode = idMath::ClampInt( 0, 2, r_reflex.GetInteger() );
+			if( mode > 0 && !R_StreamlineActive() )
+			{
+				return ( mode == 2 ) ? "On + Boost after restart" : "On after restart";
+			}
+			if( mode == 0 && r_frameGen.GetInteger() >= 2 && R_FrameGenLoaded() )
+			{
+				return "On for Frame Generation";
+			}
+			return modes[mode];
+		}
+		case SYSTEM_FIELD_FRAME_GEN:
+		{
+			if( !R_StreamlineBuilt() )
+			{
+				return "Not in this build";
+			}
+			if( !idStr::Icmp( r_graphicsAPI.GetString(), "vulkan" ) )
+			{
+				return "DirectX 12 only";
+			}
+			const int multiplier = r_frameGen.GetInteger();
+			if( multiplier < 2 )
+			{
+				return "#str_swf_disabled";
+			}
+			if( !R_FrameGenRequested() )
+			{
+				return va( "%dx after restart", multiplier );
+			}
+			if( !R_FrameGenLoaded() )
+			{
+				return "Not available";
+			}
+			if( r_antiAliasing.GetInteger() != ANTI_ALIASING_TAA )
+			{
+				return "Needs TAA or DLSS";
+			}
+			return va( "%dx", multiplier );
+		}
 		case SYSTEM_FIELD_HDR_OUTPUT:
 			if( !idStr::Icmp( r_graphicsAPI.GetString(), "vulkan" ) )
 			{
@@ -1723,6 +1833,7 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 			originalParallax != r_parallaxOcclusion.GetInteger() || originalParallaxScale != r_parallaxDerivedScale.GetFloat() ||
 			originalSpecularAA != r_specularAA.GetFloat() ||
 			originalTonemap != r_tonemap.GetInteger() || originalBloom != r_bloom.GetFloat() ||
+			originalReflex != r_reflex.GetInteger() || originalFrameGen != r_frameGen.GetInteger() ||
 			originalShadowDenoise != r_rtShadowsDenoise.GetInteger() || originalContactShadows != r_contactShadows.GetFloat() ||
 			originalLightSize != r_areaLightRadius.GetFloat() || originalFogVolumes != r_volumetricFogVolumes.GetFloat() ||
 			originalDecalDetail != r_decalDetail.GetInteger() || originalWetness != r_wetness.GetFloat() ||

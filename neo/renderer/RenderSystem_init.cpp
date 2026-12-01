@@ -44,6 +44,7 @@ If you have questions concerning this license or the applicable additional terms
 #endif
 
 #include "RenderCommon.h"
+#include "Streamline.h"
 
 #include "sys/DeviceManager.h"
 
@@ -495,6 +496,35 @@ bool R_HDROutput()
 bool R_HDRDisplayIsHDR()
 {
 	return deviceManager != NULL && deviceManager->IsDisplayHDR();
+}
+
+// fork: NVIDIA Reflex and DLSS Frame Generation (renderer/Streamline.h); Streamline is loaded at
+// startup only when one of these asks for it
+idCVar r_reflex( "r_reflex", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NEW, "NVIDIA Reflex low latency: 0 = off, 1 = on, 2 = on + boost (DX12, needs a build with Streamline; loads Streamline at the next start when it was off)", 0, 2 );
+idCVar r_frameGen( "r_frameGen", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NEW, "NVIDIA DLSS Frame Generation: 0 = off, 2 to 6 = frames shown per rendered frame, up to what the GPU supports (DX12, RTX 40 series and later, more than 2 needs RTX 50; needs TAA or DLSS and Reflex; off to on takes effect at the next start)", 0, 6 );
+
+bool R_StreamlineBuilt()
+{
+#if defined( USE_STREAMLINE )
+	return true;
+#else
+	return false;
+#endif
+}
+
+bool R_StreamlineActive()
+{
+	return SL_IsActive();
+}
+
+bool R_FrameGenLoaded()
+{
+	return SL_FrameGenLoaded();
+}
+
+bool R_FrameGenRequested()
+{
+	return SL_FrameGenRequested();
 }
 
 float R_HDRPeakNits()

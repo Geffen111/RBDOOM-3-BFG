@@ -43,16 +43,19 @@ If you have questions concerning this license or the applicable additional terms
 #include "RenderPass.h"
 #include <sys/DeviceManager.h>
 #include <nvrhi/utils.h>
+#include "Streamline.h"
+
+extern DeviceManager* deviceManager;
 
 // fork: a copy of the LDR image to the swap chain; with HDR output it goes to scRGB, the LDR
-// image's 1.0 (gamma 2.2) at the GUI paper white
+// image's 1.0 (gamma 2.2) at the GUI paper white (or to HDR10 with frame generation: negative scale)
 static void R_SwapChainBlitParms( BlitParameters& parms )
 {
 	if( R_HDROutput() && parms.sourceTexture == ( nvrhi::ITexture* )globalImages->ldrImage->GetTextureID() )
 	{
 		extern idCVar r_hdrUIPaperWhite;
 		parms.sampler = BlitSampler::HDROutput;
-		parms.hdrScale = r_hdrUIPaperWhite.GetFloat() / 80.0f;
+		parms.hdrScale = deviceManager->IsHDROutputPQ() ? -r_hdrUIPaperWhite.GetFloat() : r_hdrUIPaperWhite.GetFloat() / 80.0f;
 	}
 	else if( parms.sampler == BlitSampler::HDROutput )
 	{
@@ -6233,6 +6236,22 @@ void idRenderBackend::DrawMotionVectors()
 	int	w = viewDef->viewport.x2 - viewDef->viewport.x1 + 1;
 	int	h = viewDef->viewport.y2 - viewDef->viewport.y1 + 1;
 
+	// fork: DLSS Frame Generation wants the camera's motion with the motion vectors
+	frameGenMotionView = viewDef;
+	frameGenMotionValid = prevViewsValid && r_taaMotionVectors.GetBool();
+	if( cameraMoved )
+	{
+		frameGenClipToPrevClip = motionMatrix;
+	}
+	else
+	{
+		frameGenClipToPrevClip.Identity();
+	}
+	frameGenRenderRect[0] = x;
+	frameGenRenderRect[1] = y;
+	frameGenRenderRect[2] = w;
+	frameGenRenderRect[3] = h;
+
 	// window coord to 0.0 to 1.0 conversion
 	float windowCoordParm[4];
 	windowCoordParm[0] = 1.0f / w;
@@ -6534,6 +6553,98 @@ void idRenderBackend::TemporalAAPass( const viewDef_t* _viewDef )
 
 	renderLog.CloseBlock();
 	renderLog.CloseMainBlock();
+}
+
+/*
+==================
+idRenderBackend::SubmitFrameGenInputs
+
+fork: DLSS Frame Generation. The main view has been drawn, tone mapped and post processed into the
+back buffer and no GUI is on it yet: keep a copy of it as the hudless image, and give Streamline
+that, the view's depth and motion vectors and its camera (renderer/Streamline.h).
+==================
+*/
+void idRenderBackend::SubmitFrameGenInputs()
+{
+	const viewDef_t* view = frameGenView;
+	frameGenView = nullptr;
+	if( view == nullptr || !SL_FrameGenLoaded() )
+	{
+		return;
+	}
+
+	nvrhi::ITexture* backBuffer = deviceManager->GetCurrentBackBuffer();
+	if( backBuffer == nullptr )
+	{
+		return;
+	}
+
+	const nvrhi::TextureDesc& backDesc = backBuffer->getDesc();
+	if( !frameGenHudless || frameGenHudless->getDesc().width != backDesc.width || frameGenHudless->getDesc().height != backDesc.height || frameGenHudless->getDesc().format != backDesc.format )
+	{
+		nvrhi::TextureDesc desc;
+		desc.width = backDesc.width;
+		desc.height = backDesc.height;
+		desc.format = backDesc.format;
+		desc.debugName = "_frameGenHudless";
+		desc.initialState = nvrhi::ResourceStates::ShaderResource;
+		desc.keepInitialState = true;
+		frameGenHudless = deviceManager->GetDevice()->createTexture( desc );
+	}
+
+	renderLog.OpenBlock( "FrameGen_Inputs", colorBlue );
+	commandList->copyTexture( frameGenHudless, nvrhi::TextureSlice(), backBuffer, nvrhi::TextureSlice() );
+
+	slViewInputs_t in;
+	in.depth = globalImages->currentDepthImage->GetTextureHandle();
+	in.motionVectors = globalImages->taaMotionVectorsImage->GetTextureHandle();
+	in.hudless = frameGenHudless;
+	in.renderX = frameGenRenderRect[0];
+	in.renderY = frameGenRenderRect[1];
+	in.renderWidth = frameGenRenderRect[2];
+	in.renderHeight = frameGenRenderRect[3];
+
+	// OpenGL's column-major layout is Streamline's row-major one for row vectors
+	memcpy( in.viewToClip, view->unjitteredProjectionMatrix, sizeof( in.viewToClip ) );
+	// idRenderMatrix is row-major for column vectors: transpose
+	for( int r = 0; r < 4; r++ )
+	{
+		for( int c = 0; c < 4; c++ )
+		{
+			in.clipToPrevClip[r * 4 + c] = frameGenClipToPrevClip[c][r];
+		}
+	}
+
+	// the same jitter DLSS gets
+	const idVec2 jitter = GetCurrentPixelOffset( view->taaFrameCount, R_GetTAAJitterPhases( view ) );
+	in.jitterX = jitter.x * r_dlssJitterScaleX.GetFloat();
+	in.jitterY = -jitter.y * r_dlssJitterScaleY.GetFloat();
+
+	const idVec3& origin = view->renderView.vieworg;
+	const idMat3& axis = view->renderView.viewaxis;
+	for( int i = 0; i < 3; i++ )
+	{
+		in.cameraPos[i] = origin[i];
+		in.cameraForward[i] = axis[0][i];
+		in.cameraRight[i] = -axis[1][i];
+		in.cameraUp[i] = axis[2][i];
+	}
+	in.zNear = view->renderView.cramZNear ? r_znear.GetFloat() * 0.25f : r_znear.GetFloat();
+	in.zFar = 100000.0f;	// the projection's far plane is at infinity
+	in.fovY = DEG2RAD( view->renderView.fov_y );
+	in.aspect = float( in.renderWidth ) / float( Max( in.renderHeight, 1 ) );
+	in.reset = !frameGenMotionValid;
+
+	SL_SetViewInputs( commandList, in );
+
+	// Streamline recorded into the command list and its state was cleared: draw state is set anew
+	currentVertexBuffer = nullptr;
+	currentIndexBuffer = nullptr;
+	currentJointBuffer = nullptr;
+	currentBindingLayout = nullptr;
+	currentPipeline = nullptr;
+
+	renderLog.CloseBlock();
 }
 
 bool idRenderBackend::IsDLSSActive() const
@@ -7045,6 +7156,8 @@ void idRenderBackend::ExecuteBackEndCommands( const emptyCommand_t* cmds )
 	// SRS - Save glConfig.timerQueryAvailable state so it can be disabled for RC_DRAW_VIEW_GUI then restored after it is finished
 	const bool timerQueryAvailable = glConfig.timerQueryAvailable;
 	drawView3D = false;
+	frameGenView = nullptr;
+	frameGenMotionView = nullptr;
 
 	for( ; cmds != NULL; cmds = ( const emptyCommand_t* )cmds->next )
 	{
@@ -7054,6 +7167,12 @@ void idRenderBackend::ExecuteBackEndCommands( const emptyCommand_t* cmds )
 				break;
 
 			case RC_DRAW_VIEW_GUI:
+				// fork: the back buffer still holds the game's view without any GUI
+				if( frameGenView )
+				{
+					SubmitFrameGenInputs();
+				}
+
 				if( drawView3D )
 				{
 					// SRS - Capture separate timestamps for overlay GUI rendering when RC_DRAW_VIEW_3D timestamps are active
@@ -7107,6 +7226,12 @@ void idRenderBackend::ExecuteBackEndCommands( const emptyCommand_t* cmds )
 				common->Error( "ExecuteBackEndCommands: bad commandId" );
 				break;
 		}
+	}
+
+	// fork: a game view with no GUI over it
+	if( frameGenView )
+	{
+		SubmitFrameGenInputs();
 	}
 
 	DrawFlickerBox();
@@ -7732,6 +7857,12 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 		if( r_showMotionVectors.GetBool() && ( R_UseTemporalAA() || r_motionBlur.GetInteger() > 0 ) )
 		{
 			ShowMotionVectors();
+		}
+
+		// fork: the game's main view, with motion vectors: DLSS Frame Generation can work from it
+		if( SL_FrameGenLoaded() && !_viewDef->isSubview && R_UseTemporalAA() && frameGenMotionView == _viewDef )
+		{
+			frameGenView = _viewDef;
 		}
 	}
 

@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2012 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -35,6 +36,7 @@ If you have questions concerning this license or the applicable additional terms
 
 #include <windowsx.h>
 #include <sys/DeviceManager.h>
+#include "../../renderer/Streamline.h"
 
 LONG WINAPI MainWndProc( HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam );
 
@@ -176,6 +178,14 @@ main window procedure
 LONG WINAPI MainWndProc( HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam )
 {
 	int key;
+
+	// fork: NVIDIA's PC latency measurement pings the game with a window message
+	if( SL_IsPCLatencyPing( uMsg ) )
+	{
+		SL_PCLatencyPing();
+		return 0;
+	}
+
 	switch( uMsg )
 	{
 		case WM_WINDOWPOSCHANGED:
