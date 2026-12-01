@@ -597,11 +597,15 @@ void R_AddSingleModel( viewEntity_t* vEntity )
 	// skin or per-view suppression changes what they cast, keep casting into the shadow maps.
 	// Only the entity's own model qualifies: for dynamic models (particles, beams, liquids, md5)
 	// R_EntityDefDynamicModel returns a per-frame instantiation that also reports DM_STATIC but is
-	// freed when it is regenerated, so the back end must never keep a pointer to it.
+	// freed when it is regenerated, so the back end must never keep a pointer to it. Nor may it take
+	// an entity with a callback: idSmokeParticles and idBrittleFracture own a static model that their
+	// callback empties and refills every frame on the game thread, while the back end (com_smp)
+	// still builds the previous frame's acceleration structures from it.
 	vEntity->rtShadowModel = NULL;
+	const bool rtRigidModel = ( renderEntity->callback == NULL );
 	vEntity->rtSkinnedCaster = renderEntity->joints != NULL && !renderEntity->noShadow && !renderEntity->noSelfShadow && !renderEntity->weaponDepthHack &&
 							   renderEntity->modelDepthHack == 0.0f && renderEntity->suppressShadowInViewID == 0 && renderEntity->suppressShadowInLightID == 0;
-	if( model == renderEntity->hModel && model->IsDynamicModel() == DM_STATIC && !renderEntity->noShadow && !renderEntity->noSelfShadow && !renderEntity->weaponDepthHack &&
+	if( rtRigidModel && model == renderEntity->hModel && model->IsDynamicModel() == DM_STATIC && !renderEntity->noShadow && !renderEntity->noSelfShadow && !renderEntity->weaponDepthHack &&
 			renderEntity->modelDepthHack == 0.0f && renderEntity->customSkin == NULL && renderEntity->customShader == NULL &&
 			renderEntity->suppressShadowInViewID == 0 && renderEntity->suppressShadowInLightID == 0 && renderEntity->joints == NULL )
 	{
@@ -610,7 +614,7 @@ void R_AddSingleModel( viewEntity_t* vEntity )
 	// the same kind of model whose only bar is that it casts no shadow: reflections and ambient
 	// occlusion still see it, through RT_MASK_REFLECTION_ONLY instances that shadow rays skip
 	vEntity->rtReflectionModel = NULL;
-	if( vEntity->rtShadowModel == NULL && model == renderEntity->hModel && model->IsDynamicModel() == DM_STATIC && !renderEntity->weaponDepthHack &&
+	if( rtRigidModel && vEntity->rtShadowModel == NULL && model == renderEntity->hModel && model->IsDynamicModel() == DM_STATIC && !renderEntity->weaponDepthHack &&
 			renderEntity->modelDepthHack == 0.0f && renderEntity->customSkin == NULL && renderEntity->customShader == NULL &&
 			renderEntity->suppressShadowInViewID == 0 && renderEntity->joints == NULL )
 	{
@@ -1378,7 +1382,8 @@ void R_AddRTReflectionEntities()
 
 		const renderEntity_t& parms = def->parms;
 		const idRenderModel* model = parms.hModel;
-		if( model == NULL || model->IsDynamicModel() != DM_STATIC || model->NumSurfaces() == 0 || parms.joints != NULL ||
+		// callback entities rebuild their model on the game thread every frame (see R_AddSingleModel)
+		if( model == NULL || model->IsDynamicModel() != DM_STATIC || model->NumSurfaces() == 0 || parms.joints != NULL || parms.callback != NULL ||
 				parms.weaponDepthHack || parms.modelDepthHack != 0.0f || parms.customSkin != NULL || parms.customShader != NULL ||
 				parms.allowSurfaceInViewID != 0 || ( parms.suppressSurfaceInViewID != 0 && parms.suppressSurfaceInViewID == viewID ) )
 		{
