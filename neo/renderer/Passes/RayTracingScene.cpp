@@ -692,15 +692,106 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 	}
 }
 
+// fork: a translucent material the reflection rays can see through: glass and glows whose stages
+// are plain explicitly mapped images (no deforms, which move the geometry the BLAS holds, and no
+// screen-mapped or program stages such as heat haze)
+static bool R_RTTranslucentTraceable( const idMaterial* material )
+{
+	if( material->Deform() != DFRM_NONE )
+	{
+		return false;
+	}
+	for( int i = 0; i < material->GetNumStages(); i++ )
+	{
+		const shaderStage_t* stage = material->GetStage( i );
+		if( stage->texture.image != NULL && stage->texture.cinematic == NULL && stage->newStage == NULL && stage->texture.texgen == TG_EXPLICIT )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 // fork: a static surface the reflections see although the ray traced shadows leave it out: drawn,
-// opaque or alpha tested (translucent surfaces such as glass are left out)
+// opaque, alpha tested or a translucent layer the rays pass through
 static bool R_MaterialInReflections( const idMaterial* material )
 {
 	if( material == NULL || !material->IsDrawn() || material->IsPortalSky() || material->GetSort() == SS_SUBVIEW )
 	{
 		return false;
 	}
+	if( material->Coverage() == MC_TRANSLUCENT )
+	{
+		return R_RTTranslucentTraceable( material );
+	}
 	return material->Coverage() == MC_OPAQUE || material->Coverage() == MC_PERFORATED;
+}
+
+// fork: lists the translucent world surfaces reflection rays see through, nearest to the view
+// first, to find places to test glass in reflections
+CONSOLE_COMMAND( rtListTranslucent, "lists the translucent world surfaces ray traced reflections see through, nearest first", NULL )
+{
+	if( tr.primaryWorld == NULL )
+	{
+		return;
+	}
+	const idVec3 origin = tr.primaryView ? tr.primaryView->renderView.vieworg : vec3_origin;
+	struct item_t
+	{
+		const idMaterial*	material;
+		idVec3				center;
+		idVec3				size;
+		float				distance;
+	};
+	idList<item_t> items;
+	const char* filter = args.Argc() > 2 ? args.Argv( 2 ) : NULL;
+	const idRenderWorldLocal* world = tr.primaryWorld;
+	auto addModel = [&]( const idRenderModel * model, const idVec3 & offset )
+	{
+		for( int s = 0; model != NULL && s < model->NumSurfaces(); s++ )
+		{
+			const modelSurface_t* surf = model->Surface( s );
+			if( surf->geometry == NULL || surf->shader == NULL || surf->shader->Coverage() != MC_TRANSLUCENT || !R_MaterialInReflections( surf->shader ) )
+			{
+				continue;
+			}
+			if( filter != NULL && idStr::FindText( surf->shader->GetName(), filter, false ) < 0 )
+			{
+				continue;
+			}
+			item_t item;
+			item.material = surf->shader;
+			item.center = surf->geometry->bounds.GetCenter() + offset;
+			item.size = surf->geometry->bounds[1] - surf->geometry->bounds[0];
+			item.distance = ( item.center - origin ).Length();
+			items.Append( item );
+		}
+	};
+	for( int a = 0; a < world->areaModels.Num(); a++ )
+	{
+		addModel( world->areaModels[a], vec3_origin );
+	}
+	// static entity models, placed by their origin (rotation ignored: a rough position to go and look)
+	for( int e = 0; e < world->entityDefs.Num(); e++ )
+	{
+		const idRenderEntityLocal* def = world->entityDefs[e];
+		if( def != NULL && def->parms.hModel != NULL && def->parms.hModel->IsDynamicModel() == DM_STATIC )
+		{
+			addModel( def->parms.hModel, def->parms.origin );
+		}
+	}
+	std::sort( items.Ptr(), items.Ptr() + items.Num(), []( const item_t & x, const item_t & y )
+	{
+		return x.distance < y.distance;
+	} );
+	const int count = Min( items.Num(), args.Argc() > 1 ? atoi( args.Argv( 1 ) ) : 20 );
+	for( int i = 0; i < count; i++ )
+	{
+		const item_t& it = items[i];
+		common->Printf( "%6.0f  %s  center ( %.0f %.0f %.0f )  size ( %.0f %.0f %.0f )\n", it.distance, it.material->GetName(),
+						it.center.x, it.center.y, it.center.z, it.size.x, it.size.y, it.size.z );
+	}
+	common->Printf( "%d translucent world surfaces\n", items.Num() );
 }
 
 void RayTracingScene::BuildBLAS( nvrhi::ICommandList* commandList, const idRenderModel* model, ModelBLAS& entry, bool reflections )
@@ -807,10 +898,11 @@ void RayTracingScene::BuildBLAS( nvrhi::ICommandList* commandList, const idRende
 			}
 			const srfTriangles_t* tri = r.surf->geometry;
 			const bool perforated = r.surf->shader->Coverage() == MC_PERFORATED;
+			const bool translucent = r.surf->shader->Coverage() == MC_TRANSLUCENT;
 
 			nvrhi::rt::GeometryDesc geometry;
 			geometry.geometryType = nvrhi::rt::GeometryType::Triangles;
-			geometry.flags = perforated ? nvrhi::rt::GeometryFlags::None : nvrhi::rt::GeometryFlags::Opaque;
+			geometry.flags = ( perforated || translucent ) ? nvrhi::rt::GeometryFlags::None : nvrhi::rt::GeometryFlags::Opaque;
 			auto& triangles = geometry.geometryData.triangles;
 			triangles.vertexBuffer = entry.vertexBuffer;
 			triangles.vertexOffset = r.vertexOffset;
@@ -832,7 +924,7 @@ void RayTracingScene::BuildBLAS( nvrhi::ICommandList* commandList, const idRende
 				g.indexBuffer = indexSlot;
 				g.indexOffset = uint32_t( r.indexOffset );
 				g.material = GetMaterialIndex( r.surf->shader );
-				g.flags = perforated ? RT_GEOMETRY_ALPHA_TESTED : 0;
+				g.flags = ( perforated ? RT_GEOMETRY_ALPHA_TESTED : 0 ) | ( translucent ? RT_GEOMETRY_TRANSLUCENT : 0 );
 				geometries.push_back( g );
 			}
 		}
@@ -1152,13 +1244,51 @@ uint32_t RayTracingScene::GetMaterialIndex( const idMaterial* material )
 
 		bool haveDiffuse = false;
 		bool haveEmissive = false;
+		const bool translucent = material->Coverage() == MC_TRANSLUCENT;
+		if( translucent )
+		{
+			m.flags |= RT_MATERIAL_TRANSLUCENT;
+			m.diffuseColor[0] = m.diffuseColor[1] = m.diffuseColor[2] = 0.0f;
+		}
 		for( int i = 0; regs != NULL && i < material->GetNumStages(); i++ )
 		{
 			const shaderStage_t* stage = material->GetStage( i );
 			idImage* image = stage->texture.image;
-			if( !regs[ stage->conditionRegister ] || image == NULL || stage->texture.cinematic != NULL || stage->newStage != NULL ||
-					stage->texture.texgen != TG_EXPLICIT )
+			if( !regs[ stage->conditionRegister ] || image == NULL || stage->texture.cinematic != NULL || stage->newStage != NULL )
 			{
+				continue;
+			}
+
+			// glass: an additive environment cubemap stage (often weighted by a mask written to the
+			// alpha channel first) is its look; the trace stands the view's radiance probe in for it
+			if( translucent && stage->texture.texgen == TG_REFLECT_CUBE && ( stage->drawStateBits & GLS_DSTBLEND_BITS ) == GLS_DSTBLEND_ONE &&
+					!( m.flags & RT_MATERIAL_GLASS_ENV ) )
+			{
+				m.flags |= RT_MATERIAL_GLASS_ENV;
+				m.envColor[0] = regs[ stage->color.registers[0] ];
+				m.envColor[1] = regs[ stage->color.registers[1] ];
+				m.envColor[2] = regs[ stage->color.registers[2] ];
+				if( ( stage->drawStateBits & GLS_SRCBLEND_BITS ) != GLS_SRCBLEND_DST_ALPHA )
+				{
+					m.flags &= ~RT_MATERIAL_GLASS_MASK;	// not weighted by the mask
+				}
+				continue;
+			}
+
+			if( stage->texture.texgen != TG_EXPLICIT )
+			{
+				continue;
+			}
+
+			// a stage that only writes alpha: the glass mask the environment stage is weighted by
+			if( ( stage->drawStateBits & GLS_COLORMASK ) == GLS_COLORMASK )
+			{
+				if( translucent && !( m.flags & ( RT_MATERIAL_ALPHA_TEST | RT_MATERIAL_GLASS_MASK ) ) && !( stage->drawStateBits & GLS_ALPHAMASK ) )
+				{
+					m.flags |= RT_MATERIAL_GLASS_MASK;
+					m.alphaTexture = GetTextureSlot( image );
+					R_RTStageMatrix( regs, stage->texture, m.alphaS, m.alphaT );
+				}
 				continue;
 			}
 
@@ -1176,7 +1306,28 @@ uint32_t RayTracingScene::GetMaterialIndex( const idMaterial* material )
 				R_RTStageMatrix( regs, stage->texture, m.alphaS, m.alphaT );
 			}
 
-			if( stage->lighting == SL_DIFFUSE && !haveDiffuse )
+			// translucent: the first filter or alpha blended stage is the layer that tints what lies behind
+			const uint64 stageBlend = stage->drawStateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+			const bool filter = stageBlend == ( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO ) || stageBlend == ( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR );
+			const bool alphaBlend = stageBlend == ( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
+			if( translucent && stage->lighting == SL_AMBIENT && ( filter || alphaBlend ) && !haveDiffuse )
+			{
+				haveDiffuse = true;
+				m.flags |= filter ? RT_MATERIAL_FILTER : RT_MATERIAL_BLEND;
+				m.diffuseTexture = GetTextureSlot( image );
+				m.diffuseColor[0] = r;
+				m.diffuseColor[1] = g;
+				m.diffuseColor[2] = b;
+				m.diffuseColor[3] = a;
+				if( ycocg )
+				{
+					m.flags |= RT_MATERIAL_DIFFUSE_YCOCG;
+				}
+				R_RTStageMatrix( regs, stage->texture, m.diffuseS, m.diffuseT );
+				continue;
+			}
+
+			if( stage->lighting == SL_DIFFUSE && !haveDiffuse && !translucent )
 			{
 				haveDiffuse = true;
 				m.diffuseTexture = GetTextureSlot( image );
@@ -1195,7 +1346,7 @@ uint32_t RayTracingScene::GetMaterialIndex( const idMaterial* material )
 				// light given off: additive stages (lamps, screens, glows) and opaque unlit ones
 				const uint64 blend = stage->drawStateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
 				const bool additive = blend == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE ) || blend == ( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE );
-				const bool opaque = blend == 0 || blend == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO );
+				const bool opaque = ( blend == 0 || blend == ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO ) ) && !translucent;
 				if( ( additive || opaque ) && ( r > 0.0f || g > 0.0f || b > 0.0f ) )
 				{
 					haveEmissive = true;
@@ -1215,7 +1366,7 @@ uint32_t RayTracingScene::GetMaterialIndex( const idMaterial* material )
 		}
 
 		// unlit surfaces with no diffuse stage show only what they give off
-		if( !haveDiffuse && haveEmissive )
+		if( !haveDiffuse && haveEmissive && !translucent )
 		{
 			m.diffuseColor[0] = m.diffuseColor[1] = m.diffuseColor[2] = 0.0f;
 		}
@@ -1412,6 +1563,21 @@ bool RayTracingScene::Update( nvrhi::ICommandList* commandList, const viewDef_t*
 			if( entry != NULL )
 			{
 				AddModelInstances( entry, identity, 0, true, RT_MASK_REFLECTION_ONLY );
+			}
+		}
+	}
+
+	// and the rigid entities near the view that are not view entities (a door behind the camera)
+	if( reflections )
+	{
+		for( int i = 0; i < viewDef->numRTExtraEntities; i++ )
+		{
+			const rtExtraEntity_t& extra = viewDef->rtExtraEntities[ i ];
+			const ModelBLAS* entry = GetBLAS( commandList, extra.model, true );
+			if( entry != NULL )
+			{
+				AddModelInstances( entry, extra.modelMatrix, 0, true, RT_MASK_REFLECTION_ONLY );
+				numReflectionOnlyEntities++;
 			}
 		}
 	}

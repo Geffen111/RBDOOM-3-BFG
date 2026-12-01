@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014-2024 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -201,6 +202,13 @@ void main( VS_IN vertex, out VS_OUT result )
 	result.texcoord6.y = dot3( bitangent, toView );
 	result.texcoord6.z = dot3( normal, toView );
 	result.texcoord6.w = 1.0f;
+
+	// fork: world up in tangent space, for wetness (wetness.inc.hlsl): texcoord4.zw, texcoord5.z
+	{
+		float3 upTS = float3( dot3( tangent, pc.rpWetnessUp ), dot3( bitangent, pc.rpWetnessUp ), dot3( normal, pc.rpWetnessUp ) );
+		result.texcoord4.zw = upTS.xy;
+		result.texcoord5.z = upTS.z;
+	}
 
 	result.texcoord7 = modelPosition;
 

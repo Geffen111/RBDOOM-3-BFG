@@ -210,10 +210,17 @@ void Framebuffer::ResizeFramebuffers( bool reloadImages )
 				nvrhi::FramebufferDesc()
 				.addColorAttachment( globalImages->taaMotionVectorsImage->texture )
 				.setDepthAttachment( globalImages->currentDepthImage->texture ) );
+
+		// fork: the shadow denoiser's raw mask, drawn depth EQUAL like the interactions
+		globalFramebuffers.rtShadowMaskFBO = new Framebuffer( "_rtShadowMask",
+				nvrhi::FramebufferDesc()
+				.addColorAttachment( globalImages->rtShadowMaskImage->texture )
+				.setDepthAttachment( globalImages->currentDepthImage->texture ) );
 	}
 	else
 	{
 		globalFramebuffers.taaMotionVectorsDepthFBO = NULL;
+		globalFramebuffers.rtShadowMaskFBO = NULL;
 	}
 
 	globalFramebuffers.taaResolvedFBO = new Framebuffer( "_taaResolved",
@@ -303,6 +310,8 @@ void Framebuffer::ReloadImages()
 	globalImages->rrNormalRoughnessImage->Reload( false, backEnd.commandList );
 	globalImages->rrDiffuseAlbedoImage->Reload( false, backEnd.commandList );
 	globalImages->rrSpecularAlbedoImage->Reload( false, backEnd.commandList );
+	globalImages->rtShadowMaskImage->Reload( false, backEnd.commandList );
+	globalImages->glassSceneImage->Reload( false, backEnd.commandList );
 	globalImages->taaMotionVectorsImage->Reload( false, backEnd.commandList );
 	globalImages->taaFeedback1Image->Reload( false, backEnd.commandList );
 	globalImages->taaFeedback2Image->Reload( false, backEnd.commandList );

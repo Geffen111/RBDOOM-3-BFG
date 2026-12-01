@@ -33,6 +33,8 @@ along with Doom 3 BFG Edition Source Code.  If not, see <http://www.gnu.org/lice
 // - any other hit stores its position, normal and albedo for the light passes to shade, with what
 //   its material gives off as a start (HIT_LIGHT).
 // Alpha tested surfaces are tested against their texture, so rays pass through the holes of grates.
+// Translucent surfaces (glass, glows) are layers the ray passes through: the two nearest in front of
+// what it hits tint it (filter and blend stages) and add their glow (additive stages).
 
 #include "reflections_common.inc.hlsl"
 
@@ -75,6 +77,84 @@ float3 SampleGGXVNDF( float3 view, float alpha, float2 u )
 float2 ProbeTexcoord( float3 direction )
 {
 	return ( octEncode( direction ) + 1.0 ) * 0.5;
+}
+
+// a translucent layer a reflection ray passed through: what it lets through, and what it adds
+struct GlassLayer
+{
+	float	t;
+	float3	transmit;
+	float3	add;
+};
+
+GlassLayer EvaluateGlass( RTGeometry geometry, uint primitive, float2 barycentrics, float t, float coneWidth, float3 direction, float3x4 objectToWorld )
+{
+	RTMaterial material = t_Materials[ geometry.material ];
+	RTSurface surface = RTLoadSurface( geometry, primitive, barycentrics );
+
+	GlassLayer layer;
+	layer.t = t;
+	layer.transmit = 1.0;
+	layer.add = 0.0;
+
+	if( material.flags & ( RT_MATERIAL_FILTER | RT_MATERIAL_BLEND ) )
+	{
+		float2 texcoord = RTStageTexcoord( surface.texcoord, material.diffuseS, material.diffuseT );
+		float lod = RTTextureLod( material.diffuseTexture, surface.texelArea, coneWidth, 1.0 );
+		float4 texel = RTSampleTexture( material.diffuseTexture, texcoord, lod );
+		float3 color = material.diffuseColor.rgb * RTDecodeColor( texel, ( material.flags & RT_MATERIAL_DIFFUSE_YCOCG ) != 0 );
+		if( material.flags & RT_MATERIAL_FILTER )
+		{
+			layer.transmit = color;
+		}
+		else
+		{
+			float alpha = saturate( texel.a * material.diffuseColor.a );
+			layer.transmit = 1.0 - alpha;
+			layer.add = color * alpha;
+		}
+	}
+	if( material.flags & RT_MATERIAL_EMISSIVE )
+	{
+		float2 texcoord = RTStageTexcoord( surface.texcoord, material.emissiveS, material.emissiveT );
+		float lod = RTTextureLod( material.emissiveTexture, surface.texelArea, coneWidth, 1.0 );
+		layer.add += material.emissiveColor.rgb * RTDecodeColor( RTSampleTexture( material.emissiveTexture, texcoord, lod ), ( material.flags & RT_MATERIAL_EMISSIVE_YCOCG ) != 0 );
+	}
+	if( material.flags & RT_MATERIAL_GLASS_ENV )
+	{
+		// what the glass's cubemap stage shows: the room reflected off it, here the view's probe
+		float3 normal = normalize( mul( ( float3x3 ) objectToWorld, surface.geometricNormal ) );
+		if( dot( normal, direction ) > 0.0 )
+		{
+			normal = -normal;
+		}
+		float mask = 1.0;
+		if( material.flags & RT_MATERIAL_GLASS_MASK )
+		{
+			float2 texcoord = RTStageTexcoord( surface.texcoord, material.alphaS, material.alphaT );
+			mask = RTSampleTexture( material.alphaTexture, texcoord, RTTextureLod( material.alphaTexture, surface.texelArea, coneWidth, 1.0 ) ).a;
+		}
+		float3 env = t_RadianceProbe.SampleLevel( s_LinearClamp, ProbeTexcoord( reflect( direction, normal ) ), 0 ).rgb * g_Reflect.viewUp.w;
+		layer.add += env * material.envColor * mask;
+	}
+	return layer;
+}
+
+// the glass layers in front of a hit at distance t, nearest first, folded into one
+void FoldGlass( GlassLayer near, GlassLayer far, float t, out float3 transmit, out float3 add )
+{
+	transmit = 1.0;
+	add = 0.0;
+	if( near.t < t )
+	{
+		add = near.add;
+		transmit = near.transmit;
+		if( far.t < t )
+		{
+			add += transmit * far.add;
+			transmit *= far.transmit;
+		}
+	}
 }
 
 void Store( uint2 pixel, float4 position, float3 normal, float3 albedo, float flag, float3 radiance )
@@ -182,6 +262,13 @@ void main( uint3 threadId : SV_DispatchThreadID )
 	ray.TMin = 0.0;
 	ray.TMax = g_Reflect.params2.x;
 
+	// the two nearest glass layers the ray passes; candidates come in any order, so both are kept
+	// and only those in front of the final hit are applied
+	GlassLayer glassNear, glassFar;
+	glassNear.t = glassFar.t = 1e30;
+	glassNear.transmit = glassFar.transmit = 1.0;
+	glassNear.add = glassFar.add = 0.0;
+
 	RayQuery < RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES > query;
 	query.TraceRayInline( t_Scene, RAY_FLAG_NONE, 0xFF, ray );
 	while( query.Proceed() )
@@ -189,18 +276,40 @@ void main( uint3 threadId : SV_DispatchThreadID )
 		if( query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE )
 		{
 			RTGeometry candidate = t_Geometries[ query.CandidateInstanceContributionToHitGroupIndex() + query.CandidateGeometryIndex() ];
-			if( RTAlphaTest( candidate, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics() ) )
+			if( candidate.flags & RT_GEOMETRY_TRANSLUCENT )
+			{
+				float t = query.CandidateTriangleRayT();
+				if( t < glassFar.t && g_Reflect.params3.x > 0.0 )
+				{
+					float coneWidth = ( eyeDistance + t ) * g_Reflect.params2.w + t * alpha;
+					GlassLayer layer = EvaluateGlass( candidate, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), t, coneWidth, R, query.CandidateObjectToWorld3x4() );
+					if( t < glassNear.t )
+					{
+						glassFar = glassNear;
+						glassNear = layer;
+					}
+					else
+					{
+						glassFar = layer;
+					}
+				}
+			}
+			else if( RTAlphaTest( candidate, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics() ) )
 			{
 				query.CommitNonOpaqueTriangleHit();
 			}
 		}
 	}
 
+	float3 glassTransmit, glassAdd;
+	// decals lie on the surfaces they mark, so a layer just behind the hit still counts
+	FoldGlass( glassNear, glassFar, query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? query.CommittedRayT() * 1.001 + 0.5 : 1e29, glassTransmit, glassAdd );
+
 	if( query.CommittedStatus() != COMMITTED_TRIANGLE_HIT )
 	{
 		// out of the level (sky, unclosed geometry): the probe, as the ambient pass reflects it
 		float3 probe = t_RadianceProbe.SampleLevel( s_LinearClamp, ProbeTexcoord( R ), roughness * 6.0 ).rgb * g_Reflect.viewUp.w;
-		Store( pixel, float4( 0.0, 0.0, 0.0, -1.0 ), 0.0, 0.0, HIT_MISS, probe );
+		Store( pixel, float4( 0.0, 0.0, 0.0, -1.0 ), 0.0, 0.0, HIT_MISS, glassAdd + glassTransmit * probe );
 		return;
 	}
 
@@ -240,7 +349,7 @@ void main( uint3 threadId : SV_DispatchThreadID )
 				bool facing = dot( seenNormal, seenNormal ) < 0.25 || dot( normalize( seenNormal ), normal ) > 0.5;
 				if( length( seen - hitPosition ) < tolerance && facing )
 				{
-					Store( pixel, float4( hitPosition, hitDistance ), normal, 0.0, HIT_DONE, t_SceneColor[ screenPixel ].rgb );
+					Store( pixel, float4( hitPosition, hitDistance ), normal, 0.0, HIT_DONE, glassAdd + glassTransmit * t_SceneColor[ screenPixel ].rgb );
 					return;
 				}
 			}
@@ -270,5 +379,6 @@ void main( uint3 threadId : SV_DispatchThreadID )
 	// the ambient light the lit scene gets from the irradiance probe, so corners the lights miss are not black
 	float3 ambient = albedo * t_Irradiance.SampleLevel( s_LinearClamp, ProbeTexcoord( normal ), 0 ).rgb * g_Reflect.params2.z;
 
-	Store( pixel, float4( hitPosition, hitDistance ), normal, albedo, HIT_LIGHT, emissive + ambient );
+	// the light passes add albedo x light, so the glass tint goes into the albedo as well
+	Store( pixel, float4( hitPosition, hitDistance ), normal, albedo * glassTransmit, HIT_LIGHT, glassAdd + glassTransmit * ( emissive + ambient ) );
 }

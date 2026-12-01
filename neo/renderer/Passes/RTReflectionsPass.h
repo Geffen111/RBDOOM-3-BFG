@@ -69,6 +69,7 @@ struct RTReflectionConstants
 	idVec4	lightFalloffS;
 	idVec4	lightColor;
 	idVec4	lightOrigin;
+	idVec4	params3;
 };
 
 // one light stage, set up as the interaction passes set it up; planes in world space

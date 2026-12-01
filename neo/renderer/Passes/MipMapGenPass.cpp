@@ -1,5 +1,6 @@
 /*
 * Copyright (c) 2014-2021, NVIDIA CORPORATION. All rights reserved.
+* Copyright (C) 2026 Geffen111
 *
 * Permission is hereby granted, free of charge, to any person obtaining a
 * copy of this software and associated documentation files (the "Software"),
@@ -119,7 +120,8 @@ MipMapGenPass::MipMapGenPass(
 	// Shader
 	assert( mode >= 0 && mode <= MODE_MINMAX );
 
-	auto mipmapShaderInfo = renderProgManager.GetProgramInfo( BUILTIN_MIPMAPGEN_CS );
+	// fork: the colour reduction has its own build of the shader; the others share the max one
+	auto mipmapShaderInfo = renderProgManager.GetProgramInfo( ( mode == MODE_COLOR ) ? BUILTIN_MIPMAPGEN_COLOR_CS : BUILTIN_MIPMAPGEN_CS );
 	m_Shader = mipmapShaderInfo.cs;
 
 	// Determine if push constants can be used

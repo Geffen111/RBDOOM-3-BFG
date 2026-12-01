@@ -1830,6 +1830,50 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 		SetFragmentParm( RENDERPARM_SPECULAR_AA, specularAA.ToFloatPtr() );
 	}
 
+	// fork: wetness and clear coat (wetness.inc.hlsl); world up in model space is the gradient of
+	// world z: the model matrix's z row
+	{
+		const float wetness = r_wetness.GetFloat();
+		const float puddleSize = Max( r_wetnessPuddleSize.GetFloat(), 1.0f );
+		const idVec4 wet( wetness, r_wetnessPuddles.GetFloat(), 1.0f / puddleSize, r_clearCoat.GetFloat() );
+		SetFragmentParm( RENDERPARM_WETNESS, wet.ToFloatPtr() );
+
+		idVec4 up( 0.0f, 0.0f, 1.0f, 0.0f );
+		if( din->surf != NULL && din->surf->space != NULL )
+		{
+			const float* m = din->surf->space->modelMatrix;
+			idVec3 u( m[2], m[6], m[10] );
+			if( u.Normalize() > 0.0f )
+			{
+				up.Set( u.x, u.y, u.z, 0.0f );
+			}
+		}
+		SetFragmentParm( RENDERPARM_WETNESS_UP, up.ToFloatPtr() );
+	}
+
+	// fork: contact shadows, a short march towards the light through the scene depth (interactionSM)
+	{
+		const float zNear = ( viewDef->renderView.cramZNear ) ? ( r_znear.GetFloat() * 0.25f ) : r_znear.GetFloat();
+		const float length = ( currentContactDepth != nullptr ) ? r_contactShadows.GetFloat() : 0.0f;
+		const idVec4 contact( length, r_contactShadowsThickness.GetFloat(), zNear, float( r_contactShadowsSteps.GetInteger() ) );
+		SetFragmentParm( RENDERPARM_CONTACT_SHADOWS, contact.ToFloatPtr() );
+	}
+
+	// fork: sphere area lights; by default as large as the soft shadows' light, none for parallel lights
+	{
+		float radius = r_areaLightRadius.GetFloat();
+		if( radius < 0.0f )
+		{
+			radius = r_rtShadowsLightRadius.GetFloat();
+		}
+		if( din->vLight == NULL || din->vLight->parallel )
+		{
+			radius = 0.0f;
+		}
+		const idVec4 area( radius, 0.0f, 0.0f, 0.0f );
+		SetFragmentParm( RENDERPARM_AREA_LIGHT, area.ToFloatPtr() );
+	}
+
 	// fork: the DLSS Ray Reconstruction geometry buffer draws with the ambient IBL setup above, so it
 	// gets the same textures, matrices and binding layout, but its own shader
 	if( fillingRRGuides && useIBL )
@@ -1909,12 +1953,14 @@ void idRenderBackend::RenderInteractions( const drawSurf_t* surfList, const view
 		currentScissor = vLight->scissorRect;
 	}
 
+	// fork: the shadow denoiser's mask pass replaces the target's value instead of adding light
+	const uint64 interactionBlend = ( shadowMaskMode == 1 ) ? ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO ) : ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE );
+
 	// perform setup here that will be constant for all interactions
 	if( performStencilTest )
 	{
 		GL_State(
-			GLS_SRCBLEND_ONE |
-			GLS_DSTBLEND_ONE |
+			interactionBlend |
 			GLS_DEPTHMASK |
 			depthFunc |
 			GLS_STENCIL_FUNC_EQUAL |
@@ -1925,8 +1971,7 @@ void idRenderBackend::RenderInteractions( const drawSurf_t* surfList, const view
 	else
 	{
 		GL_State(
-			GLS_SRCBLEND_ONE |
-			GLS_DSTBLEND_ONE |
+			interactionBlend |
 			GLS_DEPTHMASK |
 			depthFunc |
 			GLS_STENCIL_FUNC_ALWAYS );
@@ -2038,6 +2083,8 @@ void idRenderBackend::RenderInteractions( const drawSurf_t* surfList, const view
 			// DLSS Ray Reconstruction wants uncorrelated white noise: a negative seed selects it
 			shadowOffsets[ 0 ].w = R_UseDLSSRayReconstruction() ? -1.0f - float( viewDef->taaFrameCount & 0xFFFFF ) : float( viewDef->taaFrameCount & 1023 );
 			rtAtlasOffset1 = shadowOffsets[ 1 ];	// .z gets the lit entity's id per surface, see RenderInteractions
+			// fork: the soft shadow denoiser: 1 = write the raw ray traced shadow only, 2 = read the denoised one (t16)
+			shadowOffsets[ 2 ].z = float( shadowMaskMode );
 
 			SetVertexParms( RENDERPARM_SHADOW_ATLAS_OFFSET_0, &shadowOffsets[0][0], 6 );
 		}
@@ -4130,6 +4177,169 @@ DRAW INTERACTIONS
 */
 /*
 ==================
+R_IsRefractiveGlass
+
+fork: a glass material (the "glass" keyword) drawn blended, whose stages are plain ones; glass with
+its own screen distortion program (heat haze) keeps it
+==================
+*/
+idCVar r_glassRefraction( "r_glassRefraction", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "rough refraction for glass: what lies behind it is drawn again, bent a little and blurred by the glass's roughness and grime" );
+idCVar r_glassRoughness( "r_glassRoughness", "0.02", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "roughness of clean glass for the refraction blur", 0.0f, 1.0f );
+idCVar r_glassGrimeRoughness( "r_glassGrimeRoughness", "0.12", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "roughness the grime in a glass's mask texture adds", 0.0f, 1.0f );
+idCVar r_glassThickness( "r_glassThickness", "0.6", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "how far glass shifts what lies behind it: screen offset times view distance", 0.0f, 16.0f );
+
+// fork: the glass's heat haze stage (a program distorting _currentRender by a normal map), if any
+static const shaderStage_t* R_GlassDistortionStage( const idMaterial* material )
+{
+	for( int i = 0; i < material->GetNumStages(); i++ )
+	{
+		const shaderStage_t* stage = material->GetStage( i );
+		const newShaderStage_t* newStage = stage->newStage;
+		if( newStage != NULL && newStage->numFragmentProgramImages >= 2 && newStage->fragmentProgramImages[0] == globalImages->currentRenderImage &&
+				newStage->fragmentProgramImages[1] != NULL && newStage->numVertexParms >= 2 )
+		{
+			return stage;
+		}
+	}
+	return NULL;
+}
+
+bool R_IsRefractiveGlass( const idMaterial* material )
+{
+	if( !r_glassRefraction.GetBool() || material == NULL || material->GetSurfaceType() != SURFTYPE_GLASS || material->Coverage() != MC_TRANSLUCENT )
+	{
+		return false;
+	}
+	for( int i = 0; i < material->GetNumStages(); i++ )
+	{
+		const shaderStage_t* stage = material->GetStage( i );
+		if( stage->texture.texgen == TG_SCREEN || stage->texture.texgen == TG_SCREEN2 )
+		{
+			return false;
+		}
+		// a heat haze stage over the scene is the glass's refraction already: the rough refraction
+		// takes it over (R_GlassDistortionStage); any other program stage keeps the glass as it is
+		if( stage->newStage != NULL && R_GlassDistortionStage( material ) != stage )
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+/*
+==================
+idRenderBackend::DrawGlassRefraction
+
+fork: draws what lies behind a glass surface from a copy of the scene, made at the first glass
+surface of the view, with mips to blur it by roughness (glassRefraction.ps.hlsl)
+==================
+*/
+bool idRenderBackend::DrawGlassRefraction( const drawSurf_t* surf, uint64 surfGLState )
+{
+	if( R_GetMSAASamples() > 1 || currentFrameBuffer == NULL || viewDef->is2Dgui )
+	{
+		return false;
+	}
+
+	if( !glassSceneCopied )
+	{
+		nvrhi::IFramebuffer* framebuffer = currentFrameBuffer->GetApiObject();
+		if( framebuffer == nullptr || framebuffer->getDesc().colorAttachments.empty() )
+		{
+			return false;
+		}
+		nvrhi::ITexture* source = framebuffer->getDesc().colorAttachments[0].texture;
+		nvrhi::ITexture* target = globalImages->glassSceneImage->GetTextureHandle();
+		if( source == nullptr || target == nullptr || source->getDesc().format != target->getDesc().format )
+		{
+			return false;
+		}
+
+		nvrhi::TextureSlice slice;
+		slice.width = Min( source->getDesc().width, target->getDesc().width );
+		slice.height = Min( source->getDesc().height, target->getDesc().height );
+		commandList->copyTexture( target, slice, source, slice );
+
+		if( glassMipPass == nullptr || glassMipTexture != target )
+		{
+			delete glassMipPass;
+			glassMipPass = new MipMapGenPass( deviceManager->GetDevice(), globalImages->glassSceneImage->GetTextureHandle(), MipMapGenPass::MODE_COLOR );
+			glassMipTexture = target;
+		}
+		glassMipPass->Dispatch( commandList );
+
+		// the compute pass replaced the command list's graphics state
+		currentPipeline = nullptr;
+		glassSceneCopied = true;
+	}
+
+	if( glassProgram < 0 )
+	{
+		const char* usePushConstants = renderProgManager.layoutTypeAttributes[BINDING_LAYOUT_POST_PROCESS_INGAME].pcEnabled ? "1" : "0";
+		idList<shaderMacro_t> macros = { { "USE_GPU_SKINNING", "0" }, { "USE_PUSH_CONSTANTS", usePushConstants } };
+		const int vertexProgram = renderProgManager.FindShader( "glassRefraction", SHADER_STAGE_VERTEX, "", macros, false );
+		const int fragmentProgram = renderProgManager.FindShader( "glassRefraction", SHADER_STAGE_FRAGMENT, "", macros, false );
+		glassProgram = renderProgManager.FindProgram( "glassRefraction", vertexProgram, fragmentProgram, BINDING_LAYOUT_POST_PROCESS_INGAME );
+		if( glassProgram < 0 )
+		{
+			return false;
+		}
+	}
+
+	// the glass's grime: a stage that writes only alpha (a mask its environment stage is weighted by)
+	const idMaterial* material = surf->material;
+	idImage* mask = NULL;
+	for( int i = 0; i < material->GetNumStages(); i++ )
+	{
+		const shaderStage_t* stage = material->GetStage( i );
+		if( stage->texture.image != NULL && stage->texture.texgen == TG_EXPLICIT && ( stage->drawStateBits & GLS_COLORMASK ) == GLS_COLORMASK )
+		{
+			mask = stage->texture.image;
+			break;
+		}
+	}
+
+	renderLog.OpenBlock( "Glass Refraction", colorCyan );
+
+	GL_State( ( surfGLState & ~( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO | GLS_DEPTHMASK );
+	renderProgManager.BindProgram( glassProgram );
+
+	// the model view matrix's first two rows, for the view space normal
+	float modelViewTranspose[16];
+	R_MatrixTranspose( surf->space->modelViewMatrix, modelViewTranspose );
+	SetVertexParm( RENDERPARM_USER0, &modelViewTranspose[0] );
+	SetVertexParm( RENDERPARM_USER1, &modelViewTranspose[4] );
+	// the glass's own heat haze stage gives the distortion: its normal map and magnitude (vertexParm 1);
+	// without one, a slight shift as glass of some thickness gives (x < 0)
+	const shaderStage_t* distortion = R_GlassDistortionStage( material );
+	float bend = -r_glassThickness.GetFloat();
+	idImage* normalMap = globalImages->flatNormalMap;
+	if( distortion != NULL )
+	{
+		bend = Max( surf->shaderRegisters[ distortion->newStage->vertexParms[1][0] ], 0.0f );
+		normalMap = distortion->newStage->fragmentProgramImages[1];
+	}
+	const idVec4 glassParms( bend, r_glassRoughness.GetFloat(), r_glassGrimeRoughness.GetFloat(), mask != NULL ? 1.0f : 0.0f );
+	SetVertexParm( RENDERPARM_USER2, glassParms.ToFloatPtr() );
+
+	GL_SelectTexture( 0 );
+	globalImages->glassSceneImage->Bind();
+	GL_SelectTexture( 1 );
+	normalMap->Bind();
+	GL_SelectTexture( 2 );
+	( mask != NULL ? mask : globalImages->whiteImage )->Bind();
+
+	DrawElementsWithCounters( surf );
+
+	GL_SelectTexture( 0 );
+	renderProgManager.Unbind();
+	renderLog.CloseBlock();
+	return true;
+}
+
+/*
+==================
 idRenderBackend::DrawInteractions
 ==================
 */
@@ -4158,6 +4368,18 @@ void idRenderBackend::DrawInteractions( const viewDef_t* _viewDef )
 	const bool useLightDepthBounds = false; //r_useLightDepthBounds.GetBool() && !r_useShadowMapping.GetBool();
 
 	Framebuffer* previousFramebuffer = Framebuffer::GetActiveFramebuffer();
+
+	// fork: soft ray traced shadows (a light radius) are denoised here, without NGX: per light, the
+	// raw shadow goes into a mask, ShadowDenoisePass filters it, and the interactions read it
+	shadowDenoiseActive = false;
+	shadowMaskMode = 0;
+	currentShadowMask = nullptr;
+	if( rtShadowsActive && shadowDenoisePass != nullptr && r_rtShadowsDenoise.GetBool() && r_rtShadowsLightRadius.GetFloat() > 0.0f && !r_rtShadowsSkipRays.GetBool() &&
+			( !R_UseDLSSRayReconstruction() || r_rtShadowsDenoiseWithRR.GetBool() ) && globalFramebuffers.rtShadowMaskFBO != NULL && currentContactDepth != nullptr &&
+			!viewDef->isSubview && r_useShadowAtlas.GetBool() && !r_skipShadows.GetBool() )
+	{
+		shadowDenoiseActive = shadowDenoisePass->BeginView( commandList, viewDef, currentContactDepth );
+	}
 
 	//
 	// for each light, perform shadowing and adding
@@ -4245,6 +4467,35 @@ void idRenderBackend::DrawInteractions( const viewDef_t* _viewDef )
 			// go back from light view to default camera view
 			ResetViewportAndScissorToDefaultCamera( _viewDef );
 
+			// fork: soft ray traced shadow denoising: the raw shadow into the mask, then filtered
+			if( shadowDenoiseActive && !lightShader->IsAmbientLight() && vLight->globalShadows && vLight->shadowLOD > -1 && vLight->ImageAtlasPlaced() &&
+					( vLight->localInteractions != NULL || vLight->globalInteractions != NULL ) )
+			{
+				renderLog.OpenBlock( "Shadow Denoise", colorPurple );
+				globalFramebuffers.rtShadowMaskFBO->Bind();
+				commandList->clearTextureFloat( globalImages->rtShadowMaskImage->GetTextureHandle(), nvrhi::AllSubresources, nvrhi::Color( 1.0f ) );
+				shadowMaskMode = 1;
+				RenderInteractions( vLight->localInteractions, vLight, GLS_DEPTHFUNC_EQUAL, false, useLightDepthBounds );
+				RenderInteractions( vLight->globalInteractions, vLight, GLS_DEPTHFUNC_EQUAL, false, useLightDepthBounds );
+
+				if( previousFramebuffer != NULL )
+				{
+					previousFramebuffer->Bind();
+				}
+				else
+				{
+					Framebuffer::Unbind();
+				}
+
+				currentShadowMask = shadowDenoisePass->Denoise( commandList, vLight->lightDef->index, globalImages->rtShadowMaskImage->GetTextureHandle() );
+				shadowMaskMode = ( currentShadowMask != nullptr ) ? 2 : 0;
+
+				// the compute passes replaced the command list's graphics state
+				currentPipeline = nullptr;
+				ResetViewportAndScissorToDefaultCamera( _viewDef );
+				renderLog.CloseBlock();
+			}
+
 			if( vLight->localInteractions != NULL )
 			{
 				renderLog.OpenBlock( "Local Light Interactions", colorPurple );
@@ -4258,6 +4509,9 @@ void idRenderBackend::DrawInteractions( const viewDef_t* _viewDef )
 				RenderInteractions( vLight->globalInteractions, vLight, GLS_DEPTHFUNC_EQUAL, false, useLightDepthBounds );
 				renderLog.CloseBlock();
 			}
+
+			shadowMaskMode = 0;
+			currentShadowMask = nullptr;
 		}
 		// RB end
 
@@ -4286,6 +4540,14 @@ void idRenderBackend::DrawInteractions( const viewDef_t* _viewDef )
 		}
 
 		renderLog.CloseBlock();
+	}
+
+	// fork: keep this view's depth and camera for the next frame's shadow reprojection
+	if( shadowDenoiseActive )
+	{
+		shadowDenoisePass->EndView( commandList );
+		currentPipeline = nullptr;
+		shadowDenoiseActive = false;
 	}
 
 	// disable stencil shadow test
@@ -4535,6 +4797,14 @@ int idRenderBackend::DrawShaderPasses( const drawSurf_t* const* const drawSurfs,
 			surfGLState |= GLS_POLYGON_OFFSET;
 		}
 
+		// fork: rough refraction: what lies behind glass is drawn again, bent and blurred, before its own
+		// stages; it stands in for the glass's own heat haze stage
+		bool glassRefracted = false;
+		if( surf->jointCache == 0 && !surf->space->isGuiSurface && R_IsRefractiveGlass( shader ) )
+		{
+			glassRefracted = DrawGlassRefraction( surf, surfGLState );
+		}
+
 		for( int stage = 0; stage < shader->GetNumStages(); stage++ )
 		{
 			const shaderStage_t* pStage = shader->GetStage( stage );
@@ -4611,6 +4881,10 @@ int idRenderBackend::DrawShaderPasses( const drawSurf_t* const* const drawSurfs,
 
 			// see if we are a new-style stage
 			newShaderStage_t* newStage = pStage->newStage;
+			if( newStage != NULL && glassRefracted && newStage->numFragmentProgramImages > 0 && newStage->fragmentProgramImages[0] == globalImages->currentRenderImage )
+			{
+				continue;	// fork: the rough refraction drew it
+			}
 			if( newStage != NULL )
 			{
 				//--------------------------
@@ -6883,6 +7157,10 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 		renderLog.CloseMainBlock();
 	}
 
+	// fork: contact shadows march through the hierarchical depth buffer's first level, a copy of the scene depth
+	currentContactDepth = ( R_UseHiZ() && is3D ) ? globalImages->hierarchicalZbufferImage->GetTextureHandle().Get() : nullptr;
+	currentShadowMask = nullptr;
+
 	//-------------------------------------------------
 	// FIXME, OPTIMIZE: merge this with FillDepthBufferFast like in a light prepass deferred renderer
 	//
@@ -7479,6 +7757,7 @@ void idRenderBackend::DrawView( const void* data, const int stereoEye )
 	// we will need to do a new copyTexSubImage of the screen
 	// when a SS_POST_PROCESS material is used
 	currentRenderCopied = false;
+	glassSceneCopied = false;
 
 	// if there aren't any drawsurfs, do nothing
 	if( !viewDef->numDrawSurfs )

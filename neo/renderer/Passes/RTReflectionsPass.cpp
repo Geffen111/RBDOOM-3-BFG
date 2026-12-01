@@ -40,6 +40,7 @@ idCVar r_rtReflectionsShadows( "r_rtReflectionsShadows", "1", CVAR_RENDERER | CV
 idCVar r_rtReflectionsAmbient( "r_rtReflectionsAmbient", "1", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "scales the probe ambient light off screen reflection hits get; 1 = as the lit scene gets it", 0.0f, 4.0f );
 idCVar r_rtReflectionsRRHitDistance( "r_rtReflectionsRRHitDistance", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "give DLSS Ray Reconstruction the reflection rays' hit distance, so it can reproject reflections as the camera moves" );
 idCVar r_rtReflectionsDistance( "r_rtReflectionsDistance", "4096", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "how far a reflection ray looks, in game units", 64.0f, 65536.0f );
+idCVar r_rtReflectionsGlass( "r_rtReflectionsGlass", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "reflection rays pass through glass and glows, which tint and add to what they reflect" );
 idCVar r_rtReflectionsDebug( "r_rtReflectionsDebug", "0", CVAR_RENDERER | CVAR_INTEGER | CVAR_NEW, "1 = what the rays hit (albedo off screen, the scene blue tinted where reused, misses magenta), 2 = the reflected light, 3 = what is added to the scene, 4 = hit distance, reuse and misses, 5 = whether the normal faces the eye", 0, 5 );
 
 void RTReflectionsPass::Init( nvrhi::IDevice* _device, CommonRenderPasses* _commonPasses, BindingCache* _bindingCache )
@@ -237,6 +238,8 @@ bool RTReflectionsPass::Trace( nvrhi::ICommandList* commandList, const viewDef_t
 							   float( r_rtReflectionsDebug.GetInteger() ) );
 	// the cone a pixel subtends spreads 2 tan( fov_x / 2 ) / width per unit of distance
 	constants.params2 = idVec4( r_rtReflectionsDistance.GetFloat(), r_rtReflectionsShadows.GetBool() ? 1.0f : 0.0f, probeScale * r_rtReflectionsAmbient.GetFloat(), 2.0f * tanX / width );
+
+	constants.params3 = idVec4( r_rtReflectionsGlass.GetBool() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f );
 
 	commandList->writeBuffer( constantBuffer, &constants, sizeof( constants ) );
 

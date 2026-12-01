@@ -38,6 +38,7 @@ along with Doom 3 BFG Edition Source Code.  If not, see <http://www.gnu.org/lice
 #include "renderParmSet9.inc.hlsl"
 
 #include "BRDF.inc.hlsl"
+#include "wetness.inc.hlsl"
 
 
 // *INDENT-OFF*
@@ -170,7 +171,7 @@ void main( PS_IN fragment, out PS_OUT result )
 
 #if USE_PBR
 	const float metallic = specMapSRGB.g;
-	const float roughness = specMapSRGB.r;
+	float roughness = specMapSRGB.r;
 
 	// approximate non-metals with linear RGB 0.04, as the lighting passes do
 	const float3 dielectricColor = _float3( 0.04 );
@@ -184,11 +185,22 @@ void main( PS_IN fragment, out PS_OUT result )
 
 	PBRFromSpecmap( specMapSRGB.rgb, specularColor, roughness );
 #else
-	const float roughness = EstimateLegacyRoughness( specMapSRGB.rgb );
+	float roughness = EstimateLegacyRoughness( specMapSRGB.rgb );
 
 	float3 diffuseColor = diffuseMap;
 	float3 specularColor = specMap.rgb;
 #endif
+
+	// fork: wetness, as the lighting passes apply it, so reflections and Ray Reconstruction follow it
+	float3 wetGeometricNormal = normalize( float3( fragment.texcoord4.z, fragment.texcoord5.z, fragment.texcoord6.z ) );
+	WetSurface wet = WetnessMask( pc.rpWetness, wetGeometricNormal.z, fragment.texcoord7.xyz, dot( diffuseMap, float3( 0.2126, 0.7152, 0.0722 ) ) );
+#if USE_PBR
+	ApplyWetness( wet, pc.rpWetness, diffuseColor, roughness, metallic );
+#else
+	ApplyWetness( wet, pc.rpWetness, diffuseColor, roughness, 0.0 );
+#endif
+	globalNormal = normalize( lerp( globalNormal, wetGeometricNormal, wet.puddle ) );
+	vDotN = saturate( dot3( globalView, globalNormal ) );
 
 	// Vertex coloured stages (blended terrain) are drawn additively, weighted by the vertex colour,
 	// so the weights of complementary stages sum to one. Diffuse albedo takes the colour as a tint;
@@ -197,5 +209,6 @@ void main( PS_IN fragment, out PS_OUT result )
 
 	result.normalRoughness = float4( globalNormal, saturate( roughness ) ) * weight;
 	result.diffuseAlbedo = float4( saturate( diffuseColor ) * fragment.color.rgb, 1.0 );
-	result.specularAlbedo = float4( saturate( EnvBRDFApprox2( specularColor, roughness * roughness, vDotN ) ) * weight, 1.0 );
+	float coatF = WetCoatFresnel( vDotN ) * wet.coat;
+	result.specularAlbedo = float4( saturate( EnvBRDFApprox2( specularColor, roughness * roughness, vDotN ) * ( 1.0 - coatF ) + coatF ) * weight, 1.0 );
 }

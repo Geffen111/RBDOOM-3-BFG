@@ -32,6 +32,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "global_inc.hlsl"
 #include "renderParmSet11.inc.hlsl"
 #include "BRDF.inc.hlsl"
+#include "wetness.inc.hlsl"
 
 
 // *INDENT-OFF*
@@ -51,6 +52,8 @@ Texture2D				t_ShadowAtlas		: register( t5 VK_DESCRIPTOR_SET( 2 ) );
 Texture2DArray<float>	t_ShadowMapArray	: register( t5 VK_DESCRIPTOR_SET( 2 ) );
 #endif
 Texture2D				t_Jitter			: register( t6 VK_DESCRIPTOR_SET( 2 ) );
+Texture2D<float>		t_ContactDepth		: register( t15 VK_DESCRIPTOR_SET( 2 ) );	// fork: scene depth, for contact shadows
+Texture2D<float>		t_ShadowMask		: register( t16 VK_DESCRIPTOR_SET( 2 ) );	// fork: the light's denoised ray traced shadow
 
 SamplerState			s_Material : register( s0 VK_DESCRIPTOR_SET( 3 ) ); // for the normal/specular/basecolor
 SamplerState 			s_Lighting : register( s1 VK_DESCRIPTOR_SET( 3 ) ); // for sampling the jitter
@@ -184,6 +187,64 @@ struct PS_OUT
 };
 // *INDENT-ON*
 
+// fork: contact shadows. Shadow maps are biased off their casters and ray traced shadows start a game
+// unit above the surface, so small things (cables, debris, feet, the gaps under props) float. March a
+// few steps from the surface towards the light through the scene depth; a step that lands behind a
+// surface no thicker than the given thickness is in its shadow. In model space, projected with the
+// draw's own matrices; pc.rpContactShadows: x = length (0 = off), y = thickness, z = zNear, w = steps.
+float ContactShadow( float3 modelPosition, float2 pixel, float fragmentDepth )
+{
+	if( pc.rpContactShadows.x <= 0.0 || fragmentDepth < 0.5 )	// off, or the view weapon's compressed depth
+	{
+		return 1.0;
+	}
+
+	uint width, height;
+	t_ContactDepth.GetDimensions( width, height );
+	const float2 size = float2( width, height );
+	const float zNear = pc.rpContactShadows.z;
+	const int steps = int( pc.rpContactShadows.w );
+
+	float3 toLight = pc.rpLocalLightOrigin.xyz - modelPosition;
+	float3 direction = toLight * rsqrt( max( dot( toLight, toLight ), 1e-6 ) );
+	const float length = min( pc.rpContactShadows.x, sqrt( dot( toLight, toLight ) ) * 0.5 );
+
+	// a per pixel offset along the ray, so the steps' banding turns into noise that TAA averages
+	float jitter = frac( 52.9829189 * frac( dot( pixel, float2( 0.06711056, 0.00583715 ) ) ) );
+
+	[loop]
+	for( int i = 1; i <= steps; i++ )
+	{
+		float t = ( float( i ) - jitter ) / float( steps ) * length;
+		float4 p = float4( modelPosition + direction * t, 1.0 );
+		float4 clip = float4( dot4( p, pc.rpMVPmatrixX ), dot4( p, pc.rpMVPmatrixY ), dot4( p, pc.rpMVPmatrixZ ), dot4( p, pc.rpMVPmatrixW ) );
+		if( clip.w <= zNear )
+		{
+			break;
+		}
+		float2 ndc = clip.xy / clip.w;
+		float2 screen = float2( ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5 ) * size;
+		if( any( screen < 0.0 ) || any( screen >= size ) )
+		{
+			break;
+		}
+		float sceneDepth = t_ContactDepth.Load( int3( screen, 0 ) );
+		if( sceneDepth >= 1.0 )
+		{
+			continue;
+		}
+		float sceneDistance = zNear / max( 0.999 - sceneDepth, 1e-6 );
+		float behind = clip.w - sceneDistance;
+		// a margin that grows with distance, so the receiver's own depth (and its normal map) never shadows it
+		float bias = 0.25 + clip.w * 0.002;
+		if( behind > bias && behind < pc.rpContactShadows.y + clip.w * 0.004 )
+		{
+			return 0.0;
+		}
+	}
+	return 1.0;
+}
+
 float BlueNoise( float2 n, float x )
 {
 	float2 uv = n.xy * pc.rpJitterTexOffset.xy;
@@ -213,6 +274,19 @@ float2 VogelDiskSample( float sampleIndex, float samplesCount, float phi )
 
 void main( PS_IN fragment, out PS_OUT result )
 {
+#if defined( USE_RAYTRACED_SHADOWS )
+	// fork: the shadow denoiser's mask pass (rpShadowAtlasOffsets[2].z = 1): the raw ray traced
+	// visibility alone, which ShadowDenoisePass then filters
+	if( pc.rpShadowAtlasOffsets[2].z > 0.5 && pc.rpShadowAtlasOffsets[2].z < 1.5 )
+	{
+		float3 maskPosition = pc.rpGlobalLightOrigin.xyz - fragment.texcoord8.xyz;
+		float visibility = RayTracedShadow( maskPosition, pc.rpGlobalLightOrigin.xyz, pc.rpShadowAtlasOffsets[0].z, fragment.position.xy,
+											pc.rpShadowAtlasOffsets[0].w, uint( pc.rpShadowAtlasOffsets[1].z ) );
+		result.color = float4( visibility, visibility, visibility, 1.0 );
+		return;
+	}
+#endif
+
 	float2 baseUV = fragment.texcoord4.xy;
 	float2 bumpUV = fragment.texcoord1.xy;
 	float2 specUV = fragment.texcoord5.xy;
@@ -256,6 +330,12 @@ void main( PS_IN fragment, out PS_OUT result )
 	localNormal.z = sqrt( abs( dot( localNormal.xy, localNormal.xy ) - 0.25 ) );
 	localNormal = normalize( localNormal );
 	localNormal = ApplyDetailNormal( s_Material, bumpUV, localNormal, pc.rpSpecularAA );	// fork: detail normals
+
+	// fork: wetness (wetness.inc.hlsl): where the surface is wet, and standing water's flat surface
+	float3 wetUp = float3( fragment.texcoord4.zw, fragment.texcoord5.z );
+	WetSurface wet = WetnessMask( pc.rpWetness, wetUp.z * rsqrt( max( dot( wetUp, wetUp ), 1e-8 ) ), pc.rpGlobalLightOrigin.xyz - fragment.texcoord8.xyz,
+								  dot( diffuseMap, float3( 0.2126, 0.7152, 0.0722 ) ) );
+	localNormal = WetShadingNormal( wet, localNormal );
 
 	// traditional very dark Lambert light model used in Doom 3
 	float ldotN = saturate( dot3( localNormal, lightVector ) );
@@ -591,9 +671,20 @@ void main( PS_IN fragment, out PS_OUT result )
 #if defined( USE_RAYTRACED_SHADOWS )
 	// texcoord8 is the world space vector from the surface to the light
 	float3 worldPosition = pc.rpGlobalLightOrigin.xyz - fragment.texcoord8.xyz;
-	shadow *= RayTracedShadow( worldPosition, pc.rpGlobalLightOrigin.xyz, pc.rpShadowAtlasOffsets[0].z, fragment.position.xy, pc.rpShadowAtlasOffsets[0].w,
-							   uint( pc.rpShadowAtlasOffsets[1].z ) );
+	// fork: rpShadowAtlasOffsets[2].z = 2: the shadow denoiser has filtered this light's shadow already
+	if( pc.rpShadowAtlasOffsets[2].z > 1.5 )
+	{
+		shadow *= t_ShadowMask[ int2( fragment.position.xy ) ];
+	}
+	else
+	{
+		shadow *= RayTracedShadow( worldPosition, pc.rpGlobalLightOrigin.xyz, pc.rpShadowAtlasOffsets[0].z, fragment.position.xy, pc.rpShadowAtlasOffsets[0].w,
+								   uint( pc.rpShadowAtlasOffsets[1].z ) );
+	}
 #endif
+
+	// fork: contact shadows
+	shadow *= ContactShadow( fragment.texcoord7.xyz, fragment.position.xy, fragment.position.z );
 
 	// allow shadows to fade out
 	shadow = saturate( max( shadow, pc.rpJitterTexScale.z ) );
@@ -631,6 +722,24 @@ void main( PS_IN fragment, out PS_OUT result )
 	float3 specularColor = specMapSRGB.rgb; // RB: should be linear but it looks too flat
 #endif
 
+	// fork: wetness darkens and smooths the material and lays a water film over it
+#if USE_PBR
+	ApplyWetness( wet, pc.rpWetness, diffuseColor, roughness, metallic );
+#else
+	ApplyWetness( wet, pc.rpWetness, diffuseColor, roughness, 0.0 );
+#endif
+
+	// fork: sphere area lights (BRDF.inc.hlsl): the highlight takes the light from the nearest point of a
+	// sphere around it, so it widens to match the soft shadows; texcoord0 is the unnormalised light vector
+	float areaNormalization = 1.0;
+	float3 specularLightVector = lightVector;
+	if( pc.rpAreaLight.x > 0.0 )
+	{
+		specularLightVector = SphereLightSpecularDirection( fragment.texcoord0.xyz, localNormal, viewVector, pc.rpAreaLight.x, roughness, areaNormalization );
+		halfAngleVector = normalize( specularLightVector + viewVector );
+		hdotN = clamp( dot3( halfAngleVector, localNormal ), 0.0, 1.0 );
+	}
+
 	// fork: specular anti-aliasing - https://yusuketokuyoshi.com/papers/2021/Tokuyoshi2021SAA.pdf
 	roughness = SpecularAntiAliasing( halfAngleVector, localNormal, roughness, pc.rpSpecularAA.xy );
 
@@ -645,7 +754,7 @@ void main( PS_IN fragment, out PS_OUT result )
 
 	float vdotN = clamp( dot3( viewVector, localNormal ), 0.0, 1.0 );
 	float vdotH = clamp( dot3( viewVector, halfAngleVector ), 0.0, 1.0 );
-	float ldotH = clamp( dot3( lightVector, halfAngleVector ), 0.0, 1.0 );
+	float ldotH = clamp( dot3( specularLightVector, halfAngleVector ), 0.0, 1.0 );
 
 	// keep in mind this is r_lightScale 3 * 2
 	float3 reflectColor = specularColor * pc.rpSpecularModifier.rgb;
@@ -682,7 +791,9 @@ void main( PS_IN fragment, out PS_OUT result )
 	//float3 diffuseColor = mix( diffuseMap, F0, metal ) * pc.rpDiffuseModifier.xyz;
 	float3 diffuseLight = diffuseColor * lambert * ( pc.rpDiffuseModifier.xyz );
 
-	float3 color = ( diffuseLight + specularLight ) * lightColor * fragment.color.rgb * shadow;
+	// fork: the water film's highlight over the material, which it dims by what it reflects
+	float3 color = ( ( diffuseLight + specularLight * areaNormalization ) * WetCoatAttenuation( wet, localNormal, viewVector ) +
+					 WetCoatSpecular( wet, localNormal, lightVector, viewVector ) * pc.rpSpecularModifier.rgb ) * lightColor * fragment.color.rgb * shadow;
 
 	result.color.rgb = color;
 	result.color.a = 1.0;

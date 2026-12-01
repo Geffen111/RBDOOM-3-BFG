@@ -84,6 +84,10 @@ struct renderParmSet11_t
 
 	float4 rpParallax;
 	float4 rpSpecularAA;
+	float4 rpWetness;
+	float4 rpWetnessUp;
+	float4 rpContactShadows;
+	float4 rpAreaLight;
 };
 
 #if USE_PUSH_CONSTANTS

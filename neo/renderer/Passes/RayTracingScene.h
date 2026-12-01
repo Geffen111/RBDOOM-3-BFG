@@ -97,6 +97,7 @@ struct RTGeometryGPU
 };
 
 static const uint32_t RT_GEOMETRY_ALPHA_TESTED = 1;
+static const uint32_t RT_GEOMETRY_TRANSLUCENT = 2;	// glass and glows: reflection rays see through it, other rays ignore it
 
 // what a hit shader can do of a Doom 3 material: its first diffuse stage, its alpha test, and its
 // first unlit additive or opaque ambient stage as emission. Matches rt_tables.inc.hlsl.
@@ -115,7 +116,7 @@ struct RTMaterialGPU
 	float		emissiveT[4];
 	float		emissiveColor[4];
 	float		alphaRef;
-	float		pad[3];
+	float		envColor[3];		// RT_MATERIAL_GLASS_ENV: the environment stage's colour
 };
 
 static const uint32_t RT_MATERIAL_DIFFUSE_YCOCG = 1;
@@ -123,6 +124,13 @@ static const uint32_t RT_MATERIAL_ALPHA_TEST = 2;
 static const uint32_t RT_MATERIAL_EMISSIVE_YCOCG = 4;
 static const uint32_t RT_MATERIAL_EMISSIVE = 8;
 static const uint32_t RT_MATERIAL_TWO_SIDED = 16;
+// translucent materials: the diffuse slot holds a filter (multiply) or blend (alpha) layer, the
+// emissive slot an additive one; a reflection ray passing through applies them to what lies behind
+static const uint32_t RT_MATERIAL_TRANSLUCENT = 32;
+static const uint32_t RT_MATERIAL_FILTER = 64;
+static const uint32_t RT_MATERIAL_BLEND = 128;
+static const uint32_t RT_MATERIAL_GLASS_ENV = 256;		// an additive environment cubemap stage: the probe reflected off the glass
+static const uint32_t RT_MATERIAL_GLASS_MASK = 512;		// the alpha slot holds the mask that weights it
 
 class RayTracingScene
 {

@@ -200,6 +200,10 @@ void idRenderBackend::Init()
 	pipelineCache.Init( deviceManager->GetDevice() );
 	commonPasses.Init( deviceManager->GetDevice() );
 	hiZGenPass = nullptr;
+	glassMipPass = nullptr;
+	glassMipTexture = nullptr;
+	glassSceneCopied = false;
+	glassProgram = -1;
 	ssaoPass = nullptr;
 	dlssPass = nullptr;
 	dlssWasActive = false;
@@ -213,6 +217,9 @@ void idRenderBackend::Init()
 	rtReflectionsPass = nullptr;
 	rtaoPass = nullptr;
 	rtaoActive = false;
+	shadowDenoisePass = nullptr;
+	shadowDenoiseActive = false;
+	shadowMaskMode = 0;
 	rtgiPass = nullptr;
 	volumetricFogPass = nullptr;
 	parallaxHeightPass = nullptr;
@@ -225,6 +232,8 @@ void idRenderBackend::Init()
 	translucentFogVolumeParm.Zero();
 	translucentFogScreenParm.Zero();
 	currentParallaxTexture = nullptr;
+	currentContactDepth = nullptr;
+	currentShadowMask = nullptr;
 
 	// Maximum resolution of one tile within tiled shadow map. Resolution must be power of two and
 	// square, since quad-tree for managing tiles will not work correctly otherwise. Furthermore
@@ -315,6 +324,12 @@ void idRenderBackend::Shutdown()
 	{
 		delete rtaoPass;
 		rtaoPass = nullptr;
+	}
+
+	if( shadowDenoisePass )
+	{
+		delete shadowDenoisePass;
+		shadowDenoisePass = nullptr;
 	}
 
 	if( rtgiPass )
@@ -1331,7 +1346,9 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 				nvrhi::BindingSetItem::Texture_SRV( 3, ( nvrhi::ITexture* )GetImageAt( 3 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 4, ( nvrhi::ITexture* )GetImageAt( 4 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 5, ( nvrhi::ITexture* )GetImageAt( 5 )->GetTextureID() ),
-				nvrhi::BindingSetItem::Texture_SRV( 6, ( nvrhi::ITexture* )GetImageAt( 6 )->GetTextureID() )
+				nvrhi::BindingSetItem::Texture_SRV( 6, ( nvrhi::ITexture* )GetImageAt( 6 )->GetTextureID() ),
+				nvrhi::BindingSetItem::Texture_SRV( 15, GetContactDepthTexture() ),	// fork: contact shadows
+				nvrhi::BindingSetItem::Texture_SRV( 16, GetShadowMaskTexture() )		// fork: denoised ray traced shadows
 			};
 		}
 		else
@@ -1341,6 +1358,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			bindings[1].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 4 )->GetTextureID();
 			bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 5 )->GetTextureID();
 			bindings[3].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 6 )->GetTextureID();
+			bindings[4].resourceHandle = GetContactDepthTexture();
+			bindings[5].resourceHandle = GetShadowMaskTexture();
 		}
 
 		// ray traced shadow scene: 2
@@ -1348,13 +1367,13 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 		{
 			nvrhi::rt::IAccelStruct* tlas = rtScene->GetTLAS();
 			auto& bindings = desc[2].bindings;
-			if( bindings.size() < 5 )
+			if( bindings.size() < 7 )
 			{
 				bindings.push_back( nvrhi::BindingSetItem::RayTracingAccelStruct( 7, tlas ) );
 			}
 			else
 			{
-				bindings[4].resourceHandle = tlas;
+				bindings[6].resourceHandle = tlas;
 			}
 
 			// fork: the hit tables, for alpha tested shadow casters; the bindless table is the last layout
@@ -1362,15 +1381,15 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			{
 				nvrhi::IBuffer* geometryTable = rtScene->GetGeometryTable();
 				nvrhi::IBuffer* materialTable = rtScene->GetMaterialTable();
-				if( bindings.size() < 7 )
+				if( bindings.size() < 9 )
 				{
 					bindings.push_back( nvrhi::BindingSetItem::StructuredBuffer_SRV( 8, geometryTable ) );
 					bindings.push_back( nvrhi::BindingSetItem::StructuredBuffer_SRV( 9, materialTable ) );
 				}
 				else
 				{
-					bindings[5].resourceHandle = geometryTable;
-					bindings[6].resourceHandle = materialTable;
+					bindings[7].resourceHandle = geometryTable;
+					bindings[8].resourceHandle = materialTable;
 				}
 			}
 		}
@@ -1471,7 +1490,9 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 				nvrhi::BindingSetItem::Texture_SRV( 3, ( nvrhi::ITexture* )GetImageAt( 3 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 4, ( nvrhi::ITexture* )GetImageAt( 4 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 5, ( nvrhi::ITexture* )GetImageAt( 5 )->GetTextureID() ),
-				nvrhi::BindingSetItem::Texture_SRV( 6, ( nvrhi::ITexture* )GetImageAt( 6 )->GetTextureID() )
+				nvrhi::BindingSetItem::Texture_SRV( 6, ( nvrhi::ITexture* )GetImageAt( 6 )->GetTextureID() ),
+				nvrhi::BindingSetItem::Texture_SRV( 15, GetContactDepthTexture() ),	// fork: contact shadows
+				nvrhi::BindingSetItem::Texture_SRV( 16, GetShadowMaskTexture() )		// fork: denoised ray traced shadows
 			};
 		}
 		else
@@ -1481,6 +1502,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			bindings[1].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 4 )->GetTextureID();
 			bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 5 )->GetTextureID();
 			bindings[3].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 6 )->GetTextureID();
+			bindings[4].resourceHandle = GetContactDepthTexture();
+			bindings[5].resourceHandle = GetShadowMaskTexture();
 		}
 
 		// ray traced shadow scene: 2
@@ -1488,13 +1511,13 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 		{
 			nvrhi::rt::IAccelStruct* tlas = rtScene->GetTLAS();
 			auto& bindings = desc[2].bindings;
-			if( bindings.size() < 5 )
+			if( bindings.size() < 7 )
 			{
 				bindings.push_back( nvrhi::BindingSetItem::RayTracingAccelStruct( 7, tlas ) );
 			}
 			else
 			{
-				bindings[4].resourceHandle = tlas;
+				bindings[6].resourceHandle = tlas;
 			}
 
 			// fork: the hit tables, for alpha tested shadow casters; the bindless table is the last layout
@@ -1502,15 +1525,15 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			{
 				nvrhi::IBuffer* geometryTable = rtScene->GetGeometryTable();
 				nvrhi::IBuffer* materialTable = rtScene->GetMaterialTable();
-				if( bindings.size() < 7 )
+				if( bindings.size() < 9 )
 				{
 					bindings.push_back( nvrhi::BindingSetItem::StructuredBuffer_SRV( 8, geometryTable ) );
 					bindings.push_back( nvrhi::BindingSetItem::StructuredBuffer_SRV( 9, materialTable ) );
 				}
 				else
 				{
-					bindings[5].resourceHandle = geometryTable;
-					bindings[6].resourceHandle = materialTable;
+					bindings[7].resourceHandle = geometryTable;
+					bindings[8].resourceHandle = materialTable;
 				}
 			}
 		}
@@ -2362,6 +2385,12 @@ void idRenderBackend::GL_StartFrame()
 		rtaoPass->Init( deviceManager->GetDevice(), &commonPasses, &bindingCache );
 	}
 
+	if( !shadowDenoisePass && rtScene->IsSupported() )
+	{
+		shadowDenoisePass = new ShadowDenoisePass();
+		shadowDenoisePass->Init( deviceManager->GetDevice(), &commonPasses, &bindingCache );
+	}
+
 	if( !rtgiPass && rtScene->IsSupported() )
 	{
 		rtgiPass = new RTGIPass();
@@ -2679,6 +2708,13 @@ void idRenderBackend::ClearCaches()
 		hiZGenPass = nullptr;
 	}
 
+	if( glassMipPass )
+	{
+		delete glassMipPass;
+		glassMipPass = nullptr;
+		glassMipTexture = nullptr;
+	}
+
 	if( ssaoPass )
 	{
 		delete ssaoPass;
@@ -2810,6 +2846,8 @@ idRenderBackend::idRenderBackend
 idRenderBackend::idRenderBackend()
 {
 	hiZGenPass = nullptr;
+	glassMipPass = nullptr;
+	glassMipTexture = nullptr;
 	ssaoPass = nullptr;
 
 	memset( &glConfig, 0, sizeof( glConfig ) );
@@ -2904,6 +2942,26 @@ idImage* idRenderBackend::GetImageAt( int index )
 }
 
 // the parallax occlusion height map of the material binding set, white (no depth) when there is none
+// fork: the scene depth for contact shadows, white (never occluding) when there is none
+nvrhi::ITexture* idRenderBackend::GetContactDepthTexture()
+{
+	if( currentContactDepth )
+	{
+		return currentContactDepth;
+	}
+	return ( nvrhi::ITexture* )globalImages->whiteImage->GetTextureID();
+}
+
+// fork: the denoised ray traced shadow of the light being drawn, white when there is none
+nvrhi::ITexture* idRenderBackend::GetShadowMaskTexture()
+{
+	if( currentShadowMask )
+	{
+		return currentShadowMask;
+	}
+	return ( nvrhi::ITexture* )globalImages->whiteImage->GetTextureID();
+}
+
 nvrhi::ITexture* idRenderBackend::GetParallaxTexture()
 {
 	if( currentParallaxTexture )

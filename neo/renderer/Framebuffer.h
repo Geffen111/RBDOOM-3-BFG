@@ -148,6 +148,7 @@ struct globalFramebuffers_t
 	Framebuffer*				postProcFBO; // HDR16 used by 3D effects like heatHaze
 	Framebuffer*				taaMotionVectorsFBO;
 	Framebuffer*				taaMotionVectorsDepthFBO;	// motion vectors + scene depth for the per-object velocity pass, NULL with MSAA
+	Framebuffer*				rtShadowMaskFBO;			// fork: the shadow denoiser's raw mask + scene depth, NULL with MSAA
 	Framebuffer*				taaResolvedFBO;
 	Framebuffer*				envprobeFBO;
 	Framebuffer*				bloomRenderFBO[MAX_BLOOM_BUFFERS];

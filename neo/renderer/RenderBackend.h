@@ -46,6 +46,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "Passes/ParallaxHeightPass.h"
 #include "Passes/RTReflectionsPass.h"
 #include "Passes/RTAOPass.h"
+#include "Passes/ShadowDenoisePass.h"
 #include "Passes/RTGIPass.h"
 
 #include "PipelineCache.h"
@@ -181,6 +182,7 @@ private:
 	void                PrepareTranslucents( const viewDef_t* _viewDef );
 	void				DrawAmbientDust( const viewDef_t* _viewDef, bool afterResolve );
 	void				DrawRTReflections( const viewDef_t* _viewDef );
+	bool				DrawGlassRefraction( const drawSurf_t* surf, uint64 surfGLState );	// fork
 	void				DrawRTGI( const viewDef_t* _viewDef );
 	int					GatherRTLights( const viewDef_t* _viewDef, idList<RTReflectionLight>& lights );
 
@@ -417,6 +419,10 @@ private:
 	CommonRenderPasses				commonPasses;
 	SsaoPass*						ssaoPass;
 	MipMapGenPass*					hiZGenPass;
+	MipMapGenPass*					glassMipPass;			// fork: blurs _glassScene for rough glass
+	nvrhi::ITexture*				glassMipTexture;		// the texture glassMipPass was made for
+	bool							glassSceneCopied;		// fork: _glassScene holds this view's scene
+	int								glassProgram;			// fork: builtin glass refraction program, -1 until loaded
 	TonemapPass*					toneMapPass;
 	TemporalAntiAliasingPass*		taaPass;
 	DLSSPass*						dlssPass;
@@ -429,6 +435,9 @@ private:
 	float							rtReflectionsFadeRoughness;	// ambient pass: probe specular gives way to them below it; 0 = off
 	RTReflectionsPass*				rtReflectionsPass;
 	RTAOPass*						rtaoPass;
+	ShadowDenoisePass*				shadowDenoisePass;		// fork: soft ray traced shadows without NGX
+	bool							shadowDenoiseActive;	// fork: this view's soft RT shadows go through it
+	int								shadowMaskMode;			// fork: 0 = trace, 1 = write the raw mask, 2 = read the denoised one
 	RTGIPass*						rtgiPass;
 public:
 	bool							rtaoActive;				// fork: this view's ambient occlusion is ray traced, not SSAO
@@ -456,6 +465,8 @@ private:
 	idVec4                          translucentFogScreenParm;
 	ParallaxHeightPass*				parallaxHeightPass;		// height maps derived from normal maps
 	nvrhi::ITexture*				currentParallaxTexture;	// the height map of the interaction being drawn, t13
+	nvrhi::ITexture*				currentContactDepth;	// fork: scene depth for contact shadows, t15; nullptr when not built
+	nvrhi::ITexture*				currentShadowMask;		// fork: denoised ray traced shadow of the light being drawn, t16
 	idVec4							rtAtlasOffset1;			// current light's rpShadowAtlasOffsets[1], kept to add the entity id
 	bool							viewUpscaledToWindow;	// this view's scene colour now fills _taaResolved at the window size
 
@@ -478,6 +489,8 @@ public:
 	idImage*			GetCurrentImage();
 	idImage*			GetImageAt( int index );
 	nvrhi::ITexture*	GetParallaxTexture();
+	nvrhi::ITexture*	GetContactDepthTexture();
+	nvrhi::ITexture*	GetShadowMaskTexture();
 	CommonRenderPasses& GetCommonPasses()
 	{
 		return commonPasses;

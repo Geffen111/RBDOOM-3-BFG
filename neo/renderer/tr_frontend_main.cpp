@@ -872,6 +872,9 @@ void R_RenderView( viewDef_t* parms )
 
 		// and the lights near the view that light nothing in it
 		R_AddRTReflectionLights();
+
+		// and the rigid entities near the view that are not in it (a door behind the camera)
+		R_AddRTReflectionEntities();
 	}
 
 	// build up the GUIs on world surfaces

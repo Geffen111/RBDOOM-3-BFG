@@ -395,6 +395,22 @@ static void R_GuideAlbedoImage_ResRender( idImage* image, nvrhi::ICommandList* c
 	image->GenerateImage( NULL, width, height, TF_LINEAR, TR_CLAMP, TD_LOOKUP_TABLE_RGBA, nullptr, true, false, R_GetMSAASamples() );
 }
 
+// fork: one light's raw ray traced shadow visibility, drawn with the scene depth (never multisampled)
+static void R_RTShadowMaskImage_ResRender( idImage* image, nvrhi::ICommandList* commandList )
+{
+	int width, height;
+	R_GetRenderTargetSize( width, height );
+	image->GenerateImage( NULL, width, height, TF_NEAREST, TR_CLAMP, TD_R32F, nullptr, true );
+}
+
+// fork: the lit scene copied before the first glass surface, with a mip chain to blur it by roughness
+static void R_GlassSceneImage_ResRender( idImage* image, nvrhi::ICommandList* commandList )
+{
+	int width, height;
+	R_GetRenderTargetSize( width, height );
+	image->GenerateImage( NULL, width, height, TF_NEAREST_MIPMAP, TR_CLAMP, TD_RGBA16F, nullptr, true, true );
+}
+
 static void R_SSAOImage_ResHalf( idImage* image, nvrhi::ICommandList* commandList )
 {
 	image->GenerateImage( NULL, renderSystem->GetWidth() / 2, renderSystem->GetHeight() / 2, TF_LINEAR, TR_CLAMP, TD_LOOKUP_TABLE_RGBA, nullptr, true );
@@ -1260,6 +1276,8 @@ void idImageManager::CreateIntrinsicImages()
 	rrNormalRoughnessImage = ImageFromFunction( "_rrNormalRoughness", R_GeometryBufferImage_ResRender );
 	rrDiffuseAlbedoImage = ImageFromFunction( "_rrDiffuseAlbedo", R_GuideAlbedoImage_ResRender );
 	rrSpecularAlbedoImage = ImageFromFunction( "_rrSpecularAlbedo", R_GuideAlbedoImage_ResRender );
+	rtShadowMaskImage = ImageFromFunction( "_rtShadowMask", R_RTShadowMaskImage_ResRender );
+	glassSceneImage = ImageFromFunction( "_glassScene", R_GlassSceneImage_ResRender );
 
 	ambientOcclusionImage[0] = ImageFromFunction( "_ao0", R_AmbientOcclusionImage_ResRender );
 	ambientOcclusionImage[1] = ImageFromFunction( "_ao1", R_AmbientOcclusionImage_ResRender );

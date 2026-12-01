@@ -584,6 +584,11 @@ struct viewDef_t
 	struct rtReflectionLight_t*	rtExtraLights;
 	int					numRTExtraLights;
 
+	// fork: rigid static entities near the view that are not view entities (out of view, behind
+	// the camera), for the reflection and ambient occlusion rays. See R_AddRTReflectionEntities
+	struct rtExtraEntity_t*	rtExtraEntities;
+	int					numRTExtraEntities;
+
 	idVec3				initialViewAreaOrigin;
 	// Used to find the portalArea that view flooding will take place from.
 	// for a normal view, the initialViewOrigin will be renderView.viewOrg,
@@ -1344,6 +1349,16 @@ extern idCVar r_showMotionVectorsScale;
 extern idCVar r_useDLSS;
 extern idCVar r_rtShadows;
 extern idCVar r_rtShadowsLightRadius;
+extern idCVar r_wetness;			// fork
+extern idCVar r_wetnessPuddles;
+extern idCVar r_wetnessPuddleSize;
+extern idCVar r_clearCoat;
+extern idCVar r_areaLightRadius;
+extern idCVar r_contactShadows;
+extern idCVar r_contactShadowsThickness;
+extern idCVar r_contactShadowsSteps;
+extern idCVar r_rtShadowsDenoise;
+extern idCVar r_rtShadowsDenoiseWithRR;
 extern idCVar r_rtShadowsSkipRays;
 extern idCVar r_rtShadowsSkinned;
 extern idCVar r_rtShadowsAlphaTested;
@@ -1656,6 +1671,14 @@ struct rtReflectionLight_t
 	const float*		shaderRegisters;
 	bool				castsShadows;
 };
+
+// fork: an entity outside the view lists that the ray traced scene still takes
+struct rtExtraEntity_t
+{
+	const idRenderModel*	model;
+	float					modelMatrix[16];
+};
+void R_AddRTReflectionEntities();	// fork
 void R_OptimizeViewLightsList();
 
 /*

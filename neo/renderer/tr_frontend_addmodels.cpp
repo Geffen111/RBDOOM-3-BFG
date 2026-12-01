@@ -1331,6 +1331,109 @@ void R_LinkDrawSurfToView( drawSurf_t* drawSurf, viewDef_t* viewDef )
 }
 
 /*
+=====================
+R_AddRTReflectionEntities
+
+fork: the ray traced scene takes only view entities, so a reflection or ambient occlusion ray that
+leaves the view finds no door, crate or pickup behind the camera. Collect the rigid static entities
+near the view that are not view entities, in areas connected to the view, for the back end to add
+as reflection-only instances. Animated (md5) and dynamic models are left out: their geometry is
+only made for entities in view.
+=====================
+*/
+idCVar r_rtReflectionsEntityDistance( "r_rtReflectionsEntityDistance", "1536", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "how far from the view static entities out of view are still in the ray traced scene for reflections and ambient occlusion, in game units; 0 = only the view's entities", 0.0f, 16384.0f );
+idCVar r_rtReflectionsMaxExtraEntities( "r_rtReflectionsMaxExtraEntities", "512", CVAR_RENDERER | CVAR_INTEGER | CVAR_NEW, "the most out of view entities the ray traced scene takes, nearest first", 0, 4096 );
+
+void R_AddRTReflectionEntities()
+{
+	viewDef_t* viewDef = tr.viewDef;
+	viewDef->rtExtraEntities = NULL;
+	viewDef->numRTExtraEntities = 0;
+
+	const float maxDistance = r_rtReflectionsEntityDistance.GetFloat();
+	const int maxEntities = r_rtReflectionsMaxExtraEntities.GetInteger();
+	if( maxDistance <= 0.0f || maxEntities <= 0 || viewDef->renderWorld == NULL )
+	{
+		return;
+	}
+
+	const idVec3& viewOrigin = viewDef->renderView.vieworg;
+	const int viewID = viewDef->renderView.viewID;
+
+	struct candidate_t
+	{
+		const idRenderEntityLocal*	def;
+		float						distance;
+	};
+	idList<candidate_t> candidates;
+
+	const idRenderWorldLocal* world = viewDef->renderWorld;
+	for( int i = 0; i < world->entityDefs.Num(); i++ )
+	{
+		const idRenderEntityLocal* def = world->entityDefs[i];
+		if( def == NULL || def->viewCount == tr.viewCount || def->entityRefs == NULL )
+		{
+			continue;	// gone, or a view entity already
+		}
+
+		const renderEntity_t& parms = def->parms;
+		const idRenderModel* model = parms.hModel;
+		if( model == NULL || model->IsDynamicModel() != DM_STATIC || model->NumSurfaces() == 0 || parms.joints != NULL ||
+				parms.weaponDepthHack || parms.modelDepthHack != 0.0f || parms.customSkin != NULL || parms.customShader != NULL ||
+				parms.allowSurfaceInViewID != 0 || ( parms.suppressSurfaceInViewID != 0 && parms.suppressSurfaceInViewID == viewID ) )
+		{
+			continue;
+		}
+
+		const int areaNum = def->entityRefs->area->areaNum;
+		if( viewDef->connectedAreas != NULL && !viewDef->connectedAreas[ areaNum ] )
+		{
+			continue;	// behind a closed door
+		}
+
+		const idBounds& bounds = def->globalReferenceBounds;
+		float distanceSqr = 0.0f;
+		for( int axis = 0; axis < 3; axis++ )
+		{
+			const float outside = Max( Max( bounds[0][axis] - viewOrigin[axis], viewOrigin[axis] - bounds[1][axis] ), 0.0f );
+			distanceSqr += outside * outside;
+		}
+		if( distanceSqr > maxDistance * maxDistance )
+		{
+			continue;
+		}
+
+		candidate_t c;
+		c.def = def;
+		c.distance = distanceSqr;
+		candidates.Append( c );
+	}
+
+	if( candidates.Num() == 0 )
+	{
+		return;
+	}
+
+	if( candidates.Num() > maxEntities )
+	{
+		std::sort( candidates.Ptr(), candidates.Ptr() + candidates.Num(), []( const candidate_t & a, const candidate_t & b )
+		{
+			return a.distance < b.distance;
+		} );
+	}
+
+	const int count = Min( candidates.Num(), maxEntities );
+	rtExtraEntity_t* entities = ( rtExtraEntity_t* )R_FrameAlloc( count * sizeof( rtExtraEntity_t ), FRAME_ALLOC_VIEW_ENTITY );
+	for( int i = 0; i < count; i++ )
+	{
+		entities[i].model = candidates[i].def->parms.hModel;
+		memcpy( entities[i].modelMatrix, candidates[i].def->modelMatrix, sizeof( entities[i].modelMatrix ) );
+	}
+	viewDef->rtExtraEntities = entities;
+	viewDef->numRTExtraEntities = count;
+}
+
+/*
 ===================
 R_AddModels
 

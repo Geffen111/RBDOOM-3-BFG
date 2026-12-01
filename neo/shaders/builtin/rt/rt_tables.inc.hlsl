@@ -36,12 +36,18 @@ along with Doom 3 BFG Edition Source Code.  If not, see <http://www.gnu.org/lice
 // that only alpha test.
 
 #define RT_GEOMETRY_ALPHA_TESTED	1
+#define RT_GEOMETRY_TRANSLUCENT		2	// glass and glows: only reflection rays see them, as a layer
 
 #define RT_MATERIAL_DIFFUSE_YCOCG	1
 #define RT_MATERIAL_ALPHA_TEST		2
 #define RT_MATERIAL_EMISSIVE_YCOCG	4
 #define RT_MATERIAL_EMISSIVE		8
 #define RT_MATERIAL_TWO_SIDED		16
+#define RT_MATERIAL_TRANSLUCENT		32
+#define RT_MATERIAL_FILTER			64	// the diffuse slot multiplies what lies behind
+#define RT_MATERIAL_BLEND			128	// the diffuse slot is blended over it by its alpha
+#define RT_MATERIAL_GLASS_ENV		256	// an additive environment cubemap: the probe reflected off the glass
+#define RT_MATERIAL_GLASS_MASK		512	// the alpha slot holds the mask that weights it
 
 #define RT_MASK_SHADOW				1
 #define RT_MASK_REFLECTION_ONLY		2
@@ -72,7 +78,7 @@ struct RTMaterial
 	float4	emissiveT;
 	float4	emissiveColor;
 	float	alphaRef;
-	float3	pad;
+	float3	envColor;		// RT_MATERIAL_GLASS_ENV: the environment stage's colour
 };
 
 Texture2D			t_BindlessTextures[]	: register( t0, space1 );
@@ -193,6 +199,11 @@ float3 RTDecodeColor( float4 texel, bool ycocg )
 // false where an alpha tested surface has a hole
 bool RTAlphaTest( RTGeometry geometry, uint primitive, float2 barycentrics )
 {
+	// translucent layers never stop a ray; the reflection trace applies them itself
+	if( geometry.flags & RT_GEOMETRY_TRANSLUCENT )
+	{
+		return false;
+	}
 	if( ( geometry.flags & RT_GEOMETRY_ALPHA_TESTED ) == 0 )
 	{
 		return true;

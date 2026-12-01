@@ -31,6 +31,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "global_inc.hlsl"
 #include "renderParmSet10.inc.hlsl"
 #include "BRDF.inc.hlsl"
+#include "wetness.inc.hlsl"
 
 
 // *INDENT-OFF*
@@ -58,6 +59,7 @@ struct PS_IN
 	float4 texcoord4	: TEXCOORD4_centroid;
 	float4 texcoord5	: TEXCOORD5_centroid;
 	float4 texcoord6	: TEXCOORD6_centroid;
+	float4 texcoord7	: TEXCOORD7_centroid;	// fork: model position, for wetness
 	float4 color		: COLOR0;
 };
 
@@ -113,6 +115,12 @@ void main( PS_IN fragment, out PS_OUT result )
 	localNormal = normalize( localNormal );
 	localNormal = ApplyDetailNormal( s_Material, bumpUV, localNormal, pc.rpSpecularAA );	// fork: detail normals
 
+	// fork: wetness (wetness.inc.hlsl): where the surface is wet, and standing water's flat surface
+	float3 wetUp = float3( fragment.texcoord4.zw, fragment.texcoord5.z );
+	WetSurface wet = WetnessMask( pc.rpWetness, wetUp.z * rsqrt( max( dot( wetUp, wetUp ), 1e-8 ) ), fragment.texcoord7.xyz,
+								  dot( diffuseMap, float3( 0.2126, 0.7152, 0.0722 ) ) );
+	localNormal = WetShadingNormal( wet, localNormal );
+
 	// traditional very dark Lambert light model used in Doom 3
 	float ldotN = saturate( dot3( localNormal, lightVector ) );
 
@@ -161,6 +169,24 @@ void main( PS_IN fragment, out PS_OUT result )
 	float3 specularColor = specMapSRGB.rgb; // RB: should be linear but it looks too flat
 #endif
 
+	// fork: wetness darkens and smooths the material and lays a water film over it
+#if USE_PBR
+	ApplyWetness( wet, pc.rpWetness, diffuseColor, roughness, metallic );
+#else
+	ApplyWetness( wet, pc.rpWetness, diffuseColor, roughness, 0.0 );
+#endif
+
+	// fork: sphere area lights (BRDF.inc.hlsl): the highlight takes the light from the nearest point of a
+	// sphere around it, so it widens to match the soft shadows; texcoord0 is the unnormalised light vector
+	float areaNormalization = 1.0;
+	float3 specularLightVector = lightVector;
+	if( pc.rpAreaLight.x > 0.0 )
+	{
+		specularLightVector = SphereLightSpecularDirection( fragment.texcoord0.xyz, localNormal, viewVector, pc.rpAreaLight.x, roughness, areaNormalization );
+		halfAngleVector = normalize( specularLightVector + viewVector );
+		hdotN = clamp( dot3( halfAngleVector, localNormal ), 0.0, 1.0 );
+	}
+
 	// fork: specular anti-aliasing - https://yusuketokuyoshi.com/papers/2021/Tokuyoshi2021SAA.pdf
 	roughness = SpecularAntiAliasing( halfAngleVector, localNormal, roughness, pc.rpSpecularAA.xy );
 
@@ -175,7 +201,7 @@ void main( PS_IN fragment, out PS_OUT result )
 
 	float vdotN = clamp( dot3( viewVector, localNormal ), 0.0, 1.0 );
 	float vdotH = clamp( dot3( viewVector, halfAngleVector ), 0.0, 1.0 );
-	float ldotH = clamp( dot3( lightVector, halfAngleVector ), 0.0, 1.0 );
+	float ldotH = clamp( dot3( specularLightVector, halfAngleVector ), 0.0, 1.0 );
 
 	// keep in mind this is r_lightScale 3 * 2
 	float3 reflectColor = specularColor * pc.rpSpecularModifier.rgb;
@@ -206,7 +232,9 @@ void main( PS_IN fragment, out PS_OUT result )
 	//float3 diffuseColor = mix( diffuseMap, F0, metal ) * pc.rpDiffuseModifier.xyz;
 	float3 diffuseLight = diffuseColor * lambert * ( pc.rpDiffuseModifier.xyz );
 
-	float3 color = ( diffuseLight + specularLight ) * lightColor * fragment.color.rgb;
+	// fork: the water film's highlight over the material, which it dims by what it reflects
+	float3 color = ( ( diffuseLight + specularLight * areaNormalization ) * WetCoatAttenuation( wet, localNormal, viewVector ) +
+					 WetCoatSpecular( wet, localNormal, lightVector, viewVector ) * pc.rpSpecularModifier.rgb ) * lightColor * fragment.color.rgb;
 
 	result.color.rgb = color;
 	result.color.a = 1.0;

@@ -32,6 +32,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "renderParmSet9.inc.hlsl"
 
 #include "BRDF.inc.hlsl"
+#include "wetness.inc.hlsl"
 
 
 // *INDENT-OFF*
@@ -182,7 +183,7 @@ void main( PS_IN fragment, out PS_OUT result )
 
 #if USE_PBR
 	const float metallic = specMapSRGB.g;
-	const float roughness = specMapSRGB.r;
+	float roughness = specMapSRGB.r;
 	const float glossiness = 1.0 - roughness;
 	float ao = specMapSRGB.b;
 
@@ -217,7 +218,7 @@ void main( PS_IN fragment, out PS_OUT result )
 
 	PBRFromSpecmap( specMapSRGB.rgb, specularColor, roughness );
 #else
-	const float roughness = EstimateLegacyRoughness( specMapSRGB.rgb );
+	float roughness = EstimateLegacyRoughness( specMapSRGB.rgb );
 
 	float3 diffuseColor = diffuseMap;
 	float3 specularColor = specMap.rgb;
@@ -234,6 +235,25 @@ void main( PS_IN fragment, out PS_OUT result )
 	float3 kD = ( float3( 1.0, 1.0, 1.0 ) - kS );
 
 #endif
+
+	// fork: wetness (wetness.inc.hlsl): darker, glossier, puddles flat, and a water film (below)
+	float3 wetGeometricNormal = normalize( float3( fragment.texcoord4.z, fragment.texcoord5.z, fragment.texcoord6.z ) );
+	WetSurface wet = WetnessMask( pc.rpWetness, wetGeometricNormal.z, globalPosition, dot( diffuseMap, float3( 0.2126, 0.7152, 0.0722 ) ) );
+	if( wet.wet > 0.0 || pc.rpWetness.w > 0.0 )
+	{
+		globalNormal = normalize( lerp( globalNormal, wetGeometricNormal, wet.puddle ) );
+		reflectionVector = reflect( -globalView, globalNormal );
+		vDotN = saturate( dot3( globalView, globalNormal ) );
+#if USE_PBR
+		ApplyWetness( wet, pc.rpWetness, diffuseColor, roughness, metallic );
+		kS = Fresnel_SchlickRoughness( specularColor, vDotN, roughness );
+		kD = ( float3( 1.0, 1.0, 1.0 ) - kS ) * ( 1.0 - metallic );
+#else
+		ApplyWetness( wet, pc.rpWetness, diffuseColor, roughness, 0.0 );
+		kS = Fresnel_SchlickRoughness( specularColor, vDotN, roughness );
+		kD = ( float3( 1.0, 1.0, 1.0 ) - kS );
+#endif
+	}
 
 	//diffuseColor = float3( 1.0, 1.0, 1.0 );
 	//diffuseColor = float3( 0.0, 0.0, 0.0 );
@@ -289,6 +309,25 @@ void main( PS_IN fragment, out PS_OUT result )
 		specularLight *= 1.0 - saturate( ( pc.rpLocalLightOrigin.w - roughness ) / max( pc.rpLocalLightOrigin.w * 0.2, 1e-4 ) );
 	}
 
+	// fork: the water film reflects the probe sharply, over the material it dims
+	float3 coatLight = float3( 0.0, 0.0, 0.0 );
+	if( wet.coat > 0.0 )
+	{
+		float coatF = WetCoatFresnel( vDotN ) * wet.coat;
+		float coatMip = WET_COAT_ROUGHNESS * MAX_REFLECTION_LOD;
+		float2 coatTC = OctTexCoord( reflectionVector );
+		float3 coatRadiance = t_RadianceCubeMap1.SampleLevel( s_LinearClamp, coatTC, coatMip ).rgb * pc.rpLocalLightOrigin.x;
+		coatRadiance += t_RadianceCubeMap2.SampleLevel( s_LinearClamp, coatTC, coatMip ).rgb * pc.rpLocalLightOrigin.y;
+		coatRadiance += t_RadianceCubeMap3.SampleLevel( s_LinearClamp, coatTC, coatMip ).rgb * pc.rpLocalLightOrigin.z;
+		coatLight = coatRadiance * coatF * specAO * pc.rpSpecularModifier.xyz;
+		diffuseLight *= 1.0 - coatF;
+		specularLight *= 1.0 - coatF;
+		if( pc.rpLocalLightOrigin.w > 0.0 )
+		{
+			coatLight *= 1.0 - saturate( ( pc.rpLocalLightOrigin.w - WET_COAT_ROUGHNESS ) / max( pc.rpLocalLightOrigin.w * 0.2, 1e-4 ) );
+		}
+	}
+
 	// Marmoset Horizon Fade trick
 	const half horizonFade = 1.3;
 	half horiz = saturate( 1.0 + horizonFade * saturate( dot3( reflectionVector, globalNormal ) ) );
@@ -301,7 +340,7 @@ void main( PS_IN fragment, out PS_OUT result )
 	//result.color.rgb = diffuseLight;
 	//result.color.rgb = diffuseLight * lightColor;
 	//result.color.rgb = specularLight;
-	result.color.rgb = ( diffuseLight + specularLight * horiz ) * lightColor * fragment.color.rgb;
+	result.color.rgb = ( diffuseLight + ( specularLight + coatLight ) * horiz ) * lightColor * fragment.color.rgb;
 	//result.color.rgb = localNormal.xyz * 0.5 + 0.5;
 	//result.color.rgb = float3( ao );
 	result.color.w = fragment.color.a;

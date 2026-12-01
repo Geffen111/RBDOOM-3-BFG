@@ -299,5 +299,25 @@ float3 EnvironmentBRDFApprox( float roughness, float vdotN, float3 specularColor
 }
 */
 
+// fork: sphere area lights, by the representative point method (Karis 2013, "Real Shading in Unreal
+// Engine 4"): the specular takes the light from the point of a sphere of the given radius around
+// the light nearest the reflection ray, and the lobe is widened by what the sphere subtends, with
+// its energy normalised to match. toLight is the unnormalised vector to the light's centre, all
+// vectors in one space. Returns the direction for the specular; normalization multiplies it.
+float3 SphereLightSpecularDirection( float3 toLight, float3 N, float3 V, float radius, float roughness, out float normalization )
+{
+	normalization = 1.0;
+	float distance = length( toLight );
+	if( radius <= 0.0 || distance <= 1e-4 )
+	{
+		return toLight / max( distance, 1e-4 );
+	}
+	float3 R = reflect( -V, N );
+	float3 centerToRay = dot( toLight, R ) * R - toLight;
+	float3 closest = toLight + centerToRay * saturate( radius / max( length( centerToRay ), 1e-4 ) );
 
-
+	float alpha = max( roughness * roughness, 1e-3 );
+	float alphaPrime = saturate( alpha + radius / ( 2.0 * distance ) );
+	normalization = ( alpha / alphaPrime ) * ( alpha / alphaPrime );
+	return normalize( closest );
+}

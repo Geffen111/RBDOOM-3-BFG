@@ -42,6 +42,7 @@ struct RTReflectionConstants
 	float4	lightFalloffS;
 	float4	lightColor;			// rgb, w = 1 for an ambient light (no N.L, no shadow)
 	float4	lightOrigin;		// xyz, w = trace a shadow ray
+	float4	params3;			// x = see glass and glows (r_rtReflectionsGlass)
 };
 
 ConstantBuffer<RTReflectionConstants> g_Reflect : register( b0 );
