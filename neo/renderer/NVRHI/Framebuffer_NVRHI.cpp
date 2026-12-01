@@ -216,11 +216,18 @@ void Framebuffer::ResizeFramebuffers( bool reloadImages )
 				nvrhi::FramebufferDesc()
 				.addColorAttachment( globalImages->rtShadowMaskImage->texture )
 				.setDepthAttachment( globalImages->currentDepthImage->texture ) );
+
+		// fork: decal surface detail, depth tested against the scene
+		globalFramebuffers.decalBufferFBO = new Framebuffer( "_decalBuffer",
+				nvrhi::FramebufferDesc()
+				.addColorAttachment( globalImages->decalBufferImage->texture )
+				.setDepthAttachment( globalImages->currentDepthImage->texture ) );
 	}
 	else
 	{
 		globalFramebuffers.taaMotionVectorsDepthFBO = NULL;
 		globalFramebuffers.rtShadowMaskFBO = NULL;
+		globalFramebuffers.decalBufferFBO = NULL;
 	}
 
 	globalFramebuffers.taaResolvedFBO = new Framebuffer( "_taaResolved",
@@ -312,6 +319,7 @@ void Framebuffer::ReloadImages()
 	globalImages->rrSpecularAlbedoImage->Reload( false, backEnd.commandList );
 	globalImages->rtShadowMaskImage->Reload( false, backEnd.commandList );
 	globalImages->glassSceneImage->Reload( false, backEnd.commandList );
+	globalImages->decalBufferImage->Reload( false, backEnd.commandList );
 	globalImages->taaMotionVectorsImage->Reload( false, backEnd.commandList );
 	globalImages->taaFeedback1Image->Reload( false, backEnd.commandList );
 	globalImages->taaFeedback2Image->Reload( false, backEnd.commandList );

@@ -39,6 +39,8 @@ idCVar r_volumetricFogTileSize( "r_volumetricFogTileSize", "16", CVAR_RENDERER |
 idCVar r_volumetricFogSlices( "r_volumetricFogSlices", "64", CVAR_RENDERER | CVAR_INTEGER, "froxel depth slices", 16, 256 );
 idCVar r_volumetricFogTemporal( "r_volumetricFogTemporal", "0.9", CVAR_RENDERER | CVAR_FLOAT, "weight of last frame's fog volume, which hides the noise of the per frame sample positions", 0.0f, 0.98f );
 idCVar r_volumetricFogDebug( "r_volumetricFogDebug", "0", CVAR_RENDERER | CVAR_INTEGER, "1 = show only the fog's in-scattered light, 2 = only its transmittance", 0, 2 );
+idCVar r_volumetricFogVolumes( "r_volumetricFogVolumes", "0.15", CVAR_RENDERER | CVAR_FLOAT | CVAR_ARCHIVE, "scales the density Doom 3's fog lights add to the volumetric fog inside their volumes, so light shafts show in fogged rooms; 0 = off", 0.0f, 10.0f );
+idCVar r_volumetricFogVolumesDim( "r_volumetricFogVolumesDim", "0", CVAR_RENDERER | CVAR_FLOAT, "share of the fog lights' density that also dims the scene behind them, on top of their own fog pass", 0.0f, 1.0f );
 idCVar r_volumetricFogShadows( "r_volumetricFogShadows", "1", CVAR_RENDERER | CVAR_BOOL, "shadow the fog with the lights' shadow maps, and ray traced shadows when they are on" );
 idCVar r_volumetricFogTranslucents( "r_volumetricFogTranslucents", "1", CVAR_RENDERER | CVAR_BOOL, "draw translucent surfaces after the volumetric fog and fog each at its own depth; 0 fogs them at the depth of the wall behind" );
 
@@ -329,7 +331,26 @@ bool VolumetricFogPass::BeginView( nvrhi::ICommandList* commandList, const viewD
 
 	commandList->clearTextureFloat( scatteringVolume, nvrhi::AllSubresources, nvrhi::Color( 0.0f, 0.0f, 0.0f, density ) );
 
+	constants.fogVolumeParams = idVec4( 0.0f, r_volumetricFogVolumesDim.GetFloat(), 0.0f, 0.0f );
+
 	return true;
+}
+
+void VolumetricFogPass::AddFogVolume( const idPlane planes[4], const idVec3& color, float extinction )
+{
+	const int n = int( constants.fogVolumeParams.x );
+	const float scale = r_volumetricFogVolumes.GetFloat();
+	if( n >= MAX_VOLUMETRIC_FOG_VOLUMES || scale <= 0.0f || extinction <= 0.0f )
+	{
+		return;
+	}
+
+	for( int i = 0; i < 4; i++ )
+	{
+		constants.fogVolumePlanes[n * 4 + i] = planes[i].ToVec4();
+	}
+	constants.fogVolumeColors[n] = idVec4( idMath::ClampFloat( 0.0f, 1.0f, color.x ), idMath::ClampFloat( 0.0f, 1.0f, color.y ), idMath::ClampFloat( 0.0f, 1.0f, color.z ), extinction * scale * 1000.0f );
+	constants.fogVolumeParams.x = float( n + 1 );
 }
 
 void VolumetricFogPass::AddLight( nvrhi::ICommandList* commandList, const VolumetricFogLight& light, nvrhi::ITexture* shadowAtlas, nvrhi::rt::IAccelStruct* rayTracedScene, const RayTracingScene* rtScene )

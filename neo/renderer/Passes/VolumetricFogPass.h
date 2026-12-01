@@ -51,6 +51,10 @@ surfaces draw after it, each fogged at its own depth from the integrated volume 
 builtin/texture_color_fog). Otherwise they draw first and are fogged at the depth of the opaque
 surface behind them.
 
+Doom 3's fog lights add to the density inside their boxes (r_volumetricFogVolumes), so lights
+crossing a fogged room or pit draw shafts in it, tinted by the fog's colour. That density only
+scatters: the fog light's own pass already dims the scene behind it.
+
 The pass also makes the opaque scene's linear depth for soft particles, and draws the ambient
 dust: motes floating round the camera, lit by the light the fog gathered at their position.
 
@@ -66,6 +70,8 @@ struct AmbientDustConstants
 	idVec4	fogTexScale;
 	idVec4	targetScale;
 };
+
+static const int MAX_VOLUMETRIC_FOG_VOLUMES = 8;
 
 struct VolumetricFogConstants
 {
@@ -96,6 +102,11 @@ struct VolumetricFogConstants
 	idVec4	cascadeDistances;
 	idVec4	shadowAtlasOffsets[6];
 	idVec4	shadowMatrices[24];
+
+	// fork: Doom 3 fog lights, read by the integration
+	idVec4	fogVolumeParams;									// x count, y share of their extinction that dims the scene
+	idVec4	fogVolumePlanes[MAX_VOLUMETRIC_FOG_VOLUMES * 4];	// S, T, Q, falloff S, as the light planes
+	idVec4	fogVolumeColors[MAX_VOLUMETRIC_FOG_VOLUMES];		// rgb albedo, a extinction per 1000 units
 };
 
 // one light stage, as the injection shader evaluates it; planes and matrices are in world space
@@ -151,6 +162,9 @@ public:
 
 	// rtScene (with rayTracedScene, its TLAS): the hit tables, to alpha test the shadow rays
 	void					AddLight( nvrhi::ICommandList* commandList, const VolumetricFogLight& light, nvrhi::ITexture* shadowAtlas, nvrhi::rt::IAccelStruct* rayTracedScene, const class RayTracingScene* rtScene );
+
+	// a Doom 3 fog light's box (world space light planes), its colour and extinction per game unit, before Finish
+	void					AddFogVolume( const idPlane planes[4], const idVec3& color, float extinction );
 
 	// temporal blend, integration, and fogging of colour (the HDR target, a UAV) at depth
 	void					Finish( nvrhi::ICommandList* commandList, nvrhi::ITexture* depth, nvrhi::ITexture* color );

@@ -403,6 +403,14 @@ static void R_RTShadowMaskImage_ResRender( idImage* image, nvrhi::ICommandList* 
 	image->GenerateImage( NULL, width, height, TF_NEAREST, TR_CLAMP, TD_R32F, nullptr, true );
 }
 
+// fork: decal surface detail: screen height gradient, roughness offset, coverage
+static void R_DecalBufferImage_ResRender( idImage* image, nvrhi::ICommandList* commandList )
+{
+	int width, height;
+	R_GetRenderTargetSize( width, height );
+	image->GenerateImage( NULL, width, height, TF_NEAREST, TR_CLAMP, TD_RGBA16F, nullptr, true );
+}
+
 // fork: the lit scene copied before the first glass surface, with a mip chain to blur it by roughness
 static void R_GlassSceneImage_ResRender( idImage* image, nvrhi::ICommandList* commandList )
 {
@@ -1278,6 +1286,7 @@ void idImageManager::CreateIntrinsicImages()
 	rrSpecularAlbedoImage = ImageFromFunction( "_rrSpecularAlbedo", R_GuideAlbedoImage_ResRender );
 	rtShadowMaskImage = ImageFromFunction( "_rtShadowMask", R_RTShadowMaskImage_ResRender );
 	glassSceneImage = ImageFromFunction( "_glassScene", R_GlassSceneImage_ResRender );
+	decalBufferImage = ImageFromFunction( "_decalBuffer", R_DecalBufferImage_ResRender );
 
 	ambientOcclusionImage[0] = ImageFromFunction( "_ao0", R_AmbientOcclusionImage_ResRender );
 	ambientOcclusionImage[1] = ImageFromFunction( "_ao1", R_AmbientOcclusionImage_ResRender );

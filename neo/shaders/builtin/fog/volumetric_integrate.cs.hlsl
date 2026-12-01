@@ -67,7 +67,9 @@ void main( uint3 threadId : SV_DispatchThreadID )
 	const float scatteringScale = g_Fog.frameParams.y;
 
 	float3 inScattered = float3( 0.0, 0.0, 0.0 );
-	float transmittance = 1.0;
+	float transmittance = 1.0;			// through everything: weights the light scattered further out
+	float sceneTransmittance = 1.0;		// without the fog lights' share their own pass already applies
+	const float fogVolumeDim = g_Fog.fogVolumeParams.y;
 
 	for( int z = 0; z < depth; z++ )
 	{
@@ -89,8 +91,19 @@ void main( uint3 threadId : SV_DispatchThreadID )
 		u_History[ froxel ] = scattering;
 
 		float thickness = ( VolumetricSliceDistance( z + 1.0 ) - VolumetricSliceDistance( z ) ) * rayLength;
-		float extinction = scattering.a * 0.001;
-		float3 source = scattering.rgb * ( extinction * scatteringScale );	// albedo 1: everything absorbed is scattered
+
+		// fork: Doom 3 fog lights add density, coloured by their fog
+		float3 fogAlbedo = float3( 0.0, 0.0, 0.0 );
+		float fogDensity = 0.0;
+		if( g_Fog.fogVolumeParams.x > 0.0 )
+		{
+			fogDensity = FogVolumeDensity( VolumetricWorldPosition( froxelCenter, z + 0.5 ), fogAlbedo );
+		}
+
+		float globalExtinction = scattering.a * 0.001;
+		float extinction = globalExtinction + fogDensity * 0.001;
+		float3 albedo = ( globalExtinction + fogAlbedo * 0.001 ) / max( extinction, 1e-9 );	// the global fog scatters everything it absorbs
+		float3 source = scattering.rgb * albedo * ( extinction * scatteringScale );
 
 		float sliceTransmittance = exp( -extinction * thickness );
 
@@ -99,7 +112,8 @@ void main( uint3 threadId : SV_DispatchThreadID )
 
 		inScattered += transmittance * sliceScattering;
 		transmittance *= sliceTransmittance;
+		sceneTransmittance *= exp( -( globalExtinction + fogDensity * 0.001 * fogVolumeDim ) * thickness );
 
-		u_Integrated[ froxel ] = float4( inScattered, transmittance );
+		u_Integrated[ froxel ] = float4( inScattered, sceneTransmittance );
 	}
 }

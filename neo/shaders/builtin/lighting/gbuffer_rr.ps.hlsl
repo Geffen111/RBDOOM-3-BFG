@@ -49,6 +49,7 @@ Texture2D t_Height				: register( t13 VK_DESCRIPTOR_SET( 1 ) );	// parallax occl
 
 #include "parallax.inc.hlsl"
 #include "detail_normal.inc.hlsl"
+#include "decal_detail.inc.hlsl"
 
 SamplerState s_Material			: register( s0 VK_DESCRIPTOR_SET( 3 ) ); // (Wrap) Anisotropic sampler
 SamplerState s_LinearClamp		: register( s1 VK_DESCRIPTOR_SET( 3 ) ); // unused, part of the shared layout
@@ -159,6 +160,8 @@ void main( PS_IN fragment, out PS_OUT result )
 	localNormal.z = sqrt( abs( dot( localNormal.xy, localNormal.xy ) - 0.25 ) );
 	localNormal = normalize( localNormal );
 	localNormal = ApplyDetailNormal( s_Material, bumpUV, localNormal, pc.rpSpecularAA );	// fork: detail normals
+	float4 decalDetail = LoadDecalDetail( fragment.position.xy );	// fork: decal surface detail
+	localNormal = ApplyDecalNormal( localNormal, decalDetail, fragment.texcoord0.xy, fragment.texcoord7.xyz );
 
 	float3 globalNormal;
 	globalNormal.x = dot3( localNormal, fragment.texcoord4 );
@@ -195,8 +198,10 @@ void main( PS_IN fragment, out PS_OUT result )
 	float3 wetGeometricNormal = normalize( float3( fragment.texcoord4.z, fragment.texcoord5.z, fragment.texcoord6.z ) );
 	WetSurface wet = WetnessMask( pc.rpWetness, wetGeometricNormal.z, fragment.texcoord7.xyz, dot( diffuseMap, float3( 0.2126, 0.7152, 0.0722 ) ) );
 #if USE_PBR
+	roughness = ApplyDecalRoughness( roughness, decalDetail );
 	ApplyWetness( wet, pc.rpWetness, diffuseColor, roughness, metallic );
 #else
+	roughness = ApplyDecalRoughness( roughness, decalDetail );
 	ApplyWetness( wet, pc.rpWetness, diffuseColor, roughness, 0.0 );
 #endif
 	globalNormal = normalize( lerp( globalNormal, wetGeometricNormal, wet.puddle ) );

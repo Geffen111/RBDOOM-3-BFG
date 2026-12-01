@@ -54,12 +54,31 @@ void R_ListRenderLightDefs_f( const idCmdArgs& args )
 	int	totalRef = 0;
 	int	totalIntr = 0;
 
+	// fork: "listRenderLightDefs fog" lists only fog and blend lights, with where they are
+	const bool fogOnly = args.Argc() > 1 && idStr::Icmp( args.Argv( 1 ), "fog" ) == 0;
+
 	for( i = 0; i < tr.primaryWorld->lightDefs.Num(); i++ )
 	{
 		ldef = tr.primaryWorld->lightDefs[i];
 		if( !ldef )
 		{
-			common->Printf( "%4i: FREED\n", i );
+			if( !fogOnly )
+			{
+				common->Printf( "%4i: FREED\n", i );
+			}
+			continue;
+		}
+
+		if( fogOnly )
+		{
+			if( ldef->lightShader->IsFogLight() || ldef->lightShader->IsBlendLight() )
+			{
+				const renderLight_t& p = ldef->parms;
+				common->Printf( "%4i: %s origin ( %.0f %.0f %.0f ) radius ( %.0f %.0f %.0f ) color ( %.2f %.2f %.2f %.0f ) area %i\n", i, ldef->lightShader->GetName(),
+								p.origin.x, p.origin.y, p.origin.z, p.lightRadius.x, p.lightRadius.y, p.lightRadius.z,
+								p.shaderParms[0], p.shaderParms[1], p.shaderParms[2], p.shaderParms[3], ldef->areaNum );
+				active++;
+			}
 			continue;
 		}
 

@@ -467,6 +467,7 @@ private:
 	nvrhi::ITexture*				currentParallaxTexture;	// the height map of the interaction being drawn, t13
 	nvrhi::ITexture*				currentContactDepth;	// fork: scene depth for contact shadows, t15; nullptr when not built
 	nvrhi::ITexture*				currentShadowMask;		// fork: denoised ray traced shadow of the light being drawn, t16
+	nvrhi::ITexture*				currentDecalBuffer;		// fork: this view's decal surface detail, t17 of the material set
 	idVec4							rtAtlasOffset1;			// current light's rpShadowAtlasOffsets[1], kept to add the entity id
 	bool							viewUpscaledToWindow;	// this view's scene colour now fills _taaResolved at the window size
 
@@ -491,6 +492,8 @@ public:
 	nvrhi::ITexture*	GetParallaxTexture();
 	nvrhi::ITexture*	GetContactDepthTexture();
 	nvrhi::ITexture*	GetShadowMaskTexture();
+	nvrhi::ITexture*				GetDecalBufferTexture();
+	void							DrawDecalBuffer( const drawSurf_t* const* drawSurfs, int numDrawSurfs );	// fork: decal surface detail
 	CommonRenderPasses& GetCommonPasses()
 	{
 		return commonPasses;

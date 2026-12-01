@@ -5329,6 +5329,186 @@ void idRenderBackend::T_BasicFog( const drawSurf_t* drawSurfs, const idPlane fog
 
 /*
 ==================
+idRenderBackend::DrawDecalBuffer
+
+fork: decal surface detail. Blend-only decals (blood, scorch marks, bullet impacts) only darken the
+colour of what they cover. Their coverage is drawn here, after the depth pass, into a screen-space
+buffer as a height gradient (raised for blood, sunk for the rest) and a roughness offset (blood is
+wet); the lighting, ambient and RR guide shaders fold it into the surface they cover
+(builtin/lighting/decal_detail.inc.hlsl). Decals with their own bump and diffuse stages are lit as
+before and left out.
+==================
+*/
+idCVar r_decalDetail( "r_decalDetail", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_ARCHIVE, "blood, scorch and impact decals add relief and wetness to the surface under them, for lights, reflections and denoisers" );
+idCVar r_decalDetailHeight( "r_decalDetailHeight", "1.0", CVAR_RENDERER | CVAR_FLOAT, "depth of the decals' relief in game units (blood is raised half as much)", 0.0f, 8.0f );
+idCVar r_decalDetailDebug( "r_decalDetailDebug", "0", CVAR_RENDERER | CVAR_BOOL, "print the decal stages the decal buffer draws, once, then reset" );
+idCVar r_decalDetailBloodRoughness( "r_decalDetailBloodRoughness", "-0.45", CVAR_RENDERER | CVAR_FLOAT, "roughness change under blood decals (negative = wetter, glossier)", -1.0f, 1.0f );
+
+static bool R_IsBloodDecal( const idMaterial* shader )
+{
+	if( shader->GetContentFlags() & CONTENTS_BLOOD )
+	{
+		return true;
+	}
+	const char* name = shader->GetName();
+	return idStr::FindText( name, "blood", false ) >= 0 || idStr::FindText( name, "splat", false ) >= 0;
+}
+
+// how a blend stage darkens what it covers: 0 by its colour, 1 multiplied by it, 2 by its alpha, -1 not at all
+static int R_DecalBlendMode( uint64 glState )
+{
+	const uint64 blend = glState & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+	if( blend == ( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_ONE_MINUS_SRC_COLOR ) )
+	{
+		return 0;
+	}
+	if( blend == ( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO ) || blend == ( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR ) )
+	{
+		return 1;
+	}
+	if( blend == ( GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA ) )
+	{
+		return 2;
+	}
+	return -1;
+}
+
+void idRenderBackend::DrawDecalBuffer( const drawSurf_t* const* drawSurfs, int numDrawSurfs )
+{
+	currentDecalBuffer = nullptr;
+
+	if( !r_decalDetail.GetBool() || globalFramebuffers.decalBufferFBO == NULL || viewDef->isSubview || ( viewDef->renderView.rdflags & RDF_IRRADIANCE ) || r_skipShaderPasses.GetBool() )
+	{
+		return;
+	}
+
+	const float height = r_decalDetailHeight.GetFloat();
+	bool started = false;
+	Framebuffer* previousFramebuffer = Framebuffer::GetActiveFramebuffer();
+
+	for( int i = 0; i < numDrawSurfs; i++ )
+	{
+		const drawSurf_t* surf = drawSurfs[i];
+		const idMaterial* shader = surf->material;
+
+		if( shader == NULL || shader->GetSort() != SS_DECAL || shader->ReceivesLighting() || surf->jointCache || surf->space->isGuiSurface )
+		{
+			continue;
+		}
+
+		const float* regs = surf->shaderRegisters;
+		const bool blood = R_IsBloodDecal( shader );
+
+		for( int stage = 0; stage < shader->GetNumStages(); stage++ )
+		{
+			const shaderStage_t* pStage = shader->GetStage( stage );
+			if( regs[ pStage->conditionRegister ] == 0 || pStage->lighting != SL_AMBIENT || pStage->newStage != NULL ||
+					pStage->texture.image == NULL || pStage->texture.cinematic || pStage->texture.texgen != TG_EXPLICIT )
+			{
+				continue;
+			}
+
+			const int mode = R_DecalBlendMode( pStage->drawStateBits );
+			if( r_decalDetailDebug.GetBool() )
+			{
+				common->Printf( "decal buffer: %s stage %i mode %i%s\n", shader->GetName(), stage, mode, blood ? " blood" : "" );
+			}
+			if( mode < 0 )
+			{
+				continue;
+			}
+
+			if( !started )
+			{
+				started = true;
+				renderLog.OpenBlock( "Render_DecalBuffer", colorBlue );
+				globalFramebuffers.decalBufferFBO->Bind();
+				commandList->clearTextureFloat( globalImages->decalBufferImage->GetTextureHandle(), nvrhi::AllSubresources, nvrhi::Color( 0.0f ) );
+				currentSpace = NULL;
+				currentScissor.Clear();
+			}
+
+			if( surf->space != currentSpace )
+			{
+				currentSpace = surf->space;
+				RB_SetMVP( surf->space->mvp );
+
+				idVec4 localViewOrigin( 1.0f );
+				R_GlobalPointToLocal( surf->space->modelMatrix, viewDef->renderView.vieworg, localViewOrigin.ToVec3() );
+				SetVertexParm( RENDERPARM_LOCALVIEWORIGIN, localViewOrigin.ToFloatPtr() );
+			}
+
+			if( !currentScissor.Equals( surf->scissorRect ) && r_useScissor.GetBool() )
+			{
+				GL_Scissor( viewDef->viewport.x1 + surf->scissorRect.x1,
+							viewDef->viewport.y2 - surf->scissorRect.y2,
+							surf->scissorRect.x2 + 1 - surf->scissorRect.x1,
+							surf->scissorRect.y2 + 1 - surf->scissorRect.y1 );
+				currentScissor = surf->scissorRect;
+			}
+
+			uint64 cullMode = GLS_CULL_FRONTSIDED;
+			if( shader->GetCullType() == CT_TWO_SIDED )
+			{
+				cullMode = GLS_CULL_TWOSIDED;
+			}
+			else if( shader->GetCullType() == CT_BACK_SIDED )
+			{
+				cullMode = GLS_CULL_BACKSIDED;
+			}
+
+			uint64 glState = GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHMASK | cullMode;
+			if( shader->TestMaterialFlag( MF_POLYGONOFFSET ) )
+			{
+				GL_PolygonOffset( r_offsetFactor.GetFloat(), r_offsetUnits.GetFloat() * shader->GetPolygonOffset() );
+				glState |= GLS_POLYGON_OFFSET;
+			}
+			if( pStage->privatePolygonOffset )
+			{
+				GL_PolygonOffset( r_offsetFactor.GetFloat(), r_offsetUnits.GetFloat() * pStage->privatePolygonOffset );
+				glState |= GLS_POLYGON_OFFSET;
+			}
+
+			const idVec4 color( regs[ pStage->color.registers[0] ], regs[ pStage->color.registers[1] ], regs[ pStage->color.registers[2] ], regs[ pStage->color.registers[3] ] );
+			GL_Color( color );
+
+			// rpAlphaTest: x no alpha test, y blend mode, z relief height, w roughness offset
+			const idVec4 decalParm( 0.0f, float( mode ), blood ? height * 0.5f : -height, blood ? r_decalDetailBloodRoughness.GetFloat() : 0.0f );
+
+			renderProgManager.BindShader_Builtin( BUILTIN_DECAL_BUFFER );
+			RB_SetVertexColorParms( pStage->vertexColor );
+			SetFragmentParm( RENDERPARM_ALPHA_TEST, decalParm.ToFloatPtr() );
+
+			BindVariableStageImage( &pStage->texture, regs, commandList );
+			GL_State( glState );
+			PrepareStageTexturing( pStage, surf );
+			DrawElementsWithCounters( surf );
+			FinishStageTexturing( pStage, surf );
+		}
+	}
+
+	r_decalDetailDebug.SetBool( false );
+
+	if( started )
+	{
+		const idVec4 noAlphaTest( 0.0f );
+		SetFragmentParm( RENDERPARM_ALPHA_TEST, noAlphaTest.ToFloatPtr() );
+
+		renderProgManager.Unbind();
+		currentSpace = NULL;
+		currentScissor.Clear();
+		if( previousFramebuffer != NULL )
+		{
+			previousFramebuffer->Bind();
+		}
+		renderLog.CloseBlock();
+
+		currentDecalBuffer = globalImages->decalBufferImage->GetTextureHandle().Get();
+	}
+}
+
+/*
+==================
 idRenderBackend::FogPass
 ==================
 */
@@ -5717,6 +5897,28 @@ void idRenderBackend::DrawVolumetricFog( const viewDef_t* _viewDef )
 			}
 
 			volumetricFogPass->AddLight( commandList, light, shadowAtlas, light.rayTraced ? rayTracedScene : nullptr, rtScene );
+		}
+	}
+
+	// fork: Doom 3 fog lights thicken the volume inside their boxes, with the extinction their own pass
+	// draws: its falloff image reaches 1 - 0.982^255 at the fog distance, so about 4.63 / distance per unit
+	if( !r_skipFogLights.GetBool() )
+	{
+		for( const viewLight_t* vLight = _viewDef->viewLights; vLight != NULL; vLight = vLight->next )
+		{
+			const idMaterial* lightShader = vLight->lightShader;
+			if( !lightShader->IsFogLight() || lightShader->GetNumStages() < 1 )
+			{
+				continue;
+			}
+
+			const float* regs = vLight->shaderRegisters;
+			const shaderStage_t* stage = lightShader->GetStage( 0 );
+			const idVec3 fogColor( regs[ stage->color.registers[0] ], regs[ stage->color.registers[1] ], regs[ stage->color.registers[2] ] );
+			const float alpha = regs[ stage->color.registers[3] ];
+			const float fogDistance = ( alpha <= 1.0f ) ? DEFAULT_FOG_DISTANCE : alpha;
+
+			volumetricFogPass->AddFogVolume( vLight->lightProject, fogColor, 4.63f / fogDistance );
 		}
 	}
 
@@ -7160,6 +7362,13 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 	// fork: contact shadows march through the hierarchical depth buffer's first level, a copy of the scene depth
 	currentContactDepth = ( R_UseHiZ() && is3D ) ? globalImages->hierarchicalZbufferImage->GetTextureHandle().Get() : nullptr;
 	currentShadowMask = nullptr;
+
+	// fork: decal surface detail, read by every lighting pass after this
+	currentDecalBuffer = nullptr;
+	if( is3D )
+	{
+		DrawDecalBuffer( drawSurfs, numDrawSurfs );
+	}
 
 	//-------------------------------------------------
 	// FIXME, OPTIMIZE: merge this with FillDepthBufferFast like in a light prepass deferred renderer

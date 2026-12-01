@@ -461,6 +461,7 @@ enum
 	BUILTIN_TEXTURE_VERTEXCOLOR,
 	BUILTIN_TEXTURE_VERTEXCOLOR_SRGB,
 	BUILTIN_TEXTURE_VERTEXCOLOR_SKINNED,
+	BUILTIN_DECAL_BUFFER,						// fork: blend-only decals' relief and roughness, for decal surface detail
 	BUILTIN_TEXTURE_VERTEXCOLOR_FOG,			// fork: soft particles and volumetric fog on translucent stages
 	BUILTIN_TEXTURE_VERTEXCOLOR_FOG_SKINNED,
 	BUILTIN_TEXTURE_TEXGEN_VERTEXCOLOR,

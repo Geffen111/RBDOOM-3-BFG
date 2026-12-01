@@ -56,6 +56,11 @@ struct VolumetricFogConstants
 	float4	cascadeDistances;
 	float4	shadowAtlasOffsets[6];
 	float4	shadowMatrices[24];	// world -> shadow map, 4 rows per side or cascade
+
+	// fork: Doom 3 fog lights
+	float4	fogVolumeParams;		// x count, y share of their extinction that dims the scene
+	float4	fogVolumePlanes[32];	// S, T, Q, falloff S per fog light, world space
+	float4	fogVolumeColors[8];		// rgb albedo, a extinction per 1000 units
 };
 
 cbuffer c_VolumetricFog : register( b0 )
@@ -84,6 +89,37 @@ float3 VolumetricViewRay( float2 froxelXY )
 float3 VolumetricWorldPosition( float2 froxelXY, float slice )
 {
 	return g_Fog.viewOrigin.xyz + VolumetricViewRay( froxelXY ) * VolumetricSliceDistance( slice );
+}
+
+// extinction per 1000 units the fog lights add at a point, and their albedo weighted by it
+float FogVolumeDensity( float3 worldPosition, out float3 albedo )
+{
+	float4 position = float4( worldPosition, 1.0 );
+	float density = 0.0;
+	albedo = float3( 0.0, 0.0, 0.0 );
+
+	int count = int( g_Fog.fogVolumeParams.x );
+	for( int i = 0; i < count; i++ )
+	{
+		float q = dot( position, g_Fog.fogVolumePlanes[i * 4 + 2] );
+		if( q <= 0.0 )
+		{
+			continue;
+		}
+
+		float2 st = float2( dot( position, g_Fog.fogVolumePlanes[i * 4 + 0] ), dot( position, g_Fog.fogVolumePlanes[i * 4 + 1] ) ) / q;
+		float falloff = dot( position, g_Fog.fogVolumePlanes[i * 4 + 3] );
+		if( any( st < 0.0 ) || any( st > 1.0 ) || falloff < 0.0 || falloff > 1.0 )
+		{
+			continue;
+		}
+
+		float sigma = g_Fog.fogVolumeColors[i].a;
+		density += sigma;
+		albedo += g_Fog.fogVolumeColors[i].rgb * sigma;
+	}
+
+	return density;
 }
 
 float VolumetricNoise( float2 pixel, float frame )

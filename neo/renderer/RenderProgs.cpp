@@ -502,7 +502,8 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 									 .addItem( nvrhi::BindingLayoutItem::Texture_SRV( 1 ) )		// specular
 									 .addItem( nvrhi::BindingLayoutItem::Texture_SRV( 2 ) )		// base color
 									 .addItem( nvrhi::BindingLayoutItem::Texture_SRV( 13 ) )	// fork: parallax occlusion height map
-									 .addItem( nvrhi::BindingLayoutItem::Texture_SRV( 14 ) );	// fork: detail normal grain
+									 .addItem( nvrhi::BindingLayoutItem::Texture_SRV( 14 ) )	// fork: detail normal grain
+									 .addItem( nvrhi::BindingLayoutItem::Texture_SRV( 17 ) );	// fork: decal surface detail buffer
 
 	auto defaultMaterialLayout = device->createBindingLayout( defaultMaterialLayoutDesc );
 
@@ -930,6 +931,7 @@ void idRenderProgManager::Init( nvrhi::IDevice* device )
 		{ BUILTIN_TEXTURE_VERTEXCOLOR, "builtin/texture_color", "", { { "USE_GPU_SKINNING", "0" }, {"USE_SRGB", "0" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TEXTURE ) } }, false, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_TEXTURE },
 		{ BUILTIN_TEXTURE_VERTEXCOLOR_SRGB, "builtin/texture_color", "_sRGB", { { "USE_GPU_SKINNING", "0" }, {"USE_SRGB", "1" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TEXTURE ) } }, false, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_TEXTURE },
 		{ BUILTIN_TEXTURE_VERTEXCOLOR_SKINNED, "builtin/texture_color", "_skinned", { { "USE_GPU_SKINNING", "1" }, {"USE_SRGB", "0" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TEXTURE_SKINNED ) } }, true, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_TEXTURE_SKINNED },
+		{ BUILTIN_DECAL_BUFFER, "builtin/decal_buffer", "", { { "USE_GPU_SKINNING", "0" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TEXTURE ) } }, false, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_TEXTURE },
 		{ BUILTIN_TEXTURE_VERTEXCOLOR_FOG, "builtin/texture_color_fog", "", { { "USE_GPU_SKINNING", "0" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TEXTURE_FOG ) } }, false, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_TEXTURE_FOG },
 		{ BUILTIN_TEXTURE_VERTEXCOLOR_FOG_SKINNED, "builtin/texture_color_fog", "_skinned", { { "USE_GPU_SKINNING", "1" }, { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TEXTURE_FOG_SKINNED ) } }, true, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_TEXTURE_FOG_SKINNED },
 		{ BUILTIN_TEXTURE_TEXGEN_VERTEXCOLOR, "builtin/texture_color_texgen", "", { { "USE_PUSH_CONSTANTS", usePushConstants( BINDING_LAYOUT_TEXGEN ) } }, false, SHADER_STAGE_DEFAULT, LAYOUT_DRAW_VERT, BINDING_LAYOUT_TEXGEN },

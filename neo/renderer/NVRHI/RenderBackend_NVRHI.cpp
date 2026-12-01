@@ -234,6 +234,7 @@ void idRenderBackend::Init()
 	currentParallaxTexture = nullptr;
 	currentContactDepth = nullptr;
 	currentShadowMask = nullptr;
+	currentDecalBuffer = nullptr;
 
 	// Maximum resolution of one tile within tiled shadow map. Resolution must be power of two and
 	// square, since quad-tree for managing tiles will not work correctly otherwise. Furthermore
@@ -934,7 +935,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 				nvrhi::BindingSetItem::Texture_SRV( 1, ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 13, GetParallaxTexture() ),	// fork: parallax height map
-				nvrhi::BindingSetItem::Texture_SRV( 14, ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID() )	// fork: detail normal grain
+				nvrhi::BindingSetItem::Texture_SRV( 14, ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID() ),	// fork: detail normal grain
+				nvrhi::BindingSetItem::Texture_SRV( 17, GetDecalBufferTexture() )	// fork: decal surface detail
 			};
 		}
 		else
@@ -944,6 +946,7 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			desc[1].bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID();
 			desc[1].bindings[3].resourceHandle = GetParallaxTexture();
 			desc[1].bindings[4].resourceHandle = ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID();
+			desc[1].bindings[5].resourceHandle = GetDecalBufferTexture();
 		}
 
 		if( desc[2].bindings.empty() )
@@ -1027,7 +1030,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 				nvrhi::BindingSetItem::Texture_SRV( 1, ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 13, GetParallaxTexture() ),	// fork: parallax height map
-				nvrhi::BindingSetItem::Texture_SRV( 14, ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID() )	// fork: detail normal grain
+				nvrhi::BindingSetItem::Texture_SRV( 14, ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID() ),	// fork: detail normal grain
+				nvrhi::BindingSetItem::Texture_SRV( 17, GetDecalBufferTexture() )	// fork: decal surface detail
 			};
 		}
 		else
@@ -1037,6 +1041,7 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			desc[1].bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID();
 			desc[1].bindings[3].resourceHandle = GetParallaxTexture();
 			desc[1].bindings[4].resourceHandle = ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID();
+			desc[1].bindings[5].resourceHandle = GetDecalBufferTexture();
 		}
 
 		if( desc[2].bindings.empty() )
@@ -1150,7 +1155,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 				nvrhi::BindingSetItem::Texture_SRV( 1, ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 13, GetParallaxTexture() ),	// fork: parallax height map
-				nvrhi::BindingSetItem::Texture_SRV( 14, ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID() )	// fork: detail normal grain
+				nvrhi::BindingSetItem::Texture_SRV( 14, ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID() ),	// fork: detail normal grain
+				nvrhi::BindingSetItem::Texture_SRV( 17, GetDecalBufferTexture() )	// fork: decal surface detail
 			};
 		}
 		else
@@ -1160,6 +1166,7 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			desc[1].bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID();
 			desc[1].bindings[3].resourceHandle = GetParallaxTexture();
 			desc[1].bindings[4].resourceHandle = ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID();
+			desc[1].bindings[5].resourceHandle = GetDecalBufferTexture();
 		}
 
 		// light projection: 2
@@ -1239,7 +1246,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 				nvrhi::BindingSetItem::Texture_SRV( 1, ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 13, GetParallaxTexture() ),	// fork: parallax height map
-				nvrhi::BindingSetItem::Texture_SRV( 14, ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID() )	// fork: detail normal grain
+				nvrhi::BindingSetItem::Texture_SRV( 14, ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID() ),	// fork: detail normal grain
+				nvrhi::BindingSetItem::Texture_SRV( 17, GetDecalBufferTexture() )	// fork: decal surface detail
 			};
 		}
 		else
@@ -1249,6 +1257,7 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			desc[1].bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID();
 			desc[1].bindings[3].resourceHandle = GetParallaxTexture();
 			desc[1].bindings[4].resourceHandle = ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID();
+			desc[1].bindings[5].resourceHandle = GetDecalBufferTexture();
 		}
 
 		// light projection: 2
@@ -1324,7 +1333,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 				nvrhi::BindingSetItem::Texture_SRV( 1, ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 13, GetParallaxTexture() ),	// fork: parallax height map
-				nvrhi::BindingSetItem::Texture_SRV( 14, ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID() )	// fork: detail normal grain
+				nvrhi::BindingSetItem::Texture_SRV( 14, ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID() ),	// fork: detail normal grain
+				nvrhi::BindingSetItem::Texture_SRV( 17, GetDecalBufferTexture() )	// fork: decal surface detail
 			};
 		}
 		else
@@ -1335,6 +1345,7 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID();
 			bindings[3].resourceHandle = GetParallaxTexture();
 			bindings[4].resourceHandle = ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID();
+			bindings[5].resourceHandle = GetDecalBufferTexture();
 		}
 
 		// light projection: 2
@@ -1468,7 +1479,8 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 				nvrhi::BindingSetItem::Texture_SRV( 1, ( nvrhi::ITexture* )GetImageAt( 1 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 2, ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID() ),
 				nvrhi::BindingSetItem::Texture_SRV( 13, GetParallaxTexture() ),	// fork: parallax height map
-				nvrhi::BindingSetItem::Texture_SRV( 14, ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID() )	// fork: detail normal grain
+				nvrhi::BindingSetItem::Texture_SRV( 14, ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID() ),	// fork: detail normal grain
+				nvrhi::BindingSetItem::Texture_SRV( 17, GetDecalBufferTexture() )	// fork: decal surface detail
 			};
 		}
 		else
@@ -1479,6 +1491,7 @@ void idRenderBackend::GetCurrentBindingLayout( int type )
 			bindings[2].resourceHandle = ( nvrhi::ITexture* )GetImageAt( 2 )->GetTextureID();
 			bindings[3].resourceHandle = GetParallaxTexture();
 			bindings[4].resourceHandle = ( nvrhi::ITexture* )globalImages->detailNormalImage->GetTextureID();
+			bindings[5].resourceHandle = GetDecalBufferTexture();
 		}
 
 		// light projection: 2
@@ -2960,6 +2973,16 @@ nvrhi::ITexture* idRenderBackend::GetShadowMaskTexture()
 		return currentShadowMask;
 	}
 	return ( nvrhi::ITexture* )globalImages->whiteImage->GetTextureID();
+}
+
+// fork: this view's decal surface detail buffer, black (no decals) when there is none
+nvrhi::ITexture* idRenderBackend::GetDecalBufferTexture()
+{
+	if( currentDecalBuffer )
+	{
+		return currentDecalBuffer;
+	}
+	return ( nvrhi::ITexture* )globalImages->blackImage->GetTextureID();
 }
 
 nvrhi::ITexture* idRenderBackend::GetParallaxTexture()

@@ -729,7 +729,7 @@ static bool R_MaterialInReflections( const idMaterial* material )
 
 // fork: lists the translucent world surfaces reflection rays see through, nearest to the view
 // first, to find places to test glass in reflections
-CONSOLE_COMMAND( rtListTranslucent, "lists the translucent world surfaces ray traced reflections see through, nearest first", NULL )
+CONSOLE_COMMAND( rtListTranslucent, "lists the translucent world surfaces ray traced reflections see through, nearest first: [count] [material filter] [all = decals too]", NULL )
 {
 	if( tr.primaryWorld == NULL )
 	{
@@ -745,13 +745,14 @@ CONSOLE_COMMAND( rtListTranslucent, "lists the translucent world surfaces ray tr
 	};
 	idList<item_t> items;
 	const char* filter = args.Argc() > 2 ? args.Argv( 2 ) : NULL;
+	const bool all = args.Argc() > 3 && idStr::Icmp( args.Argv( 3 ), "all" ) == 0;	// also those reflections leave out (decals)
 	const idRenderWorldLocal* world = tr.primaryWorld;
 	auto addModel = [&]( const idRenderModel * model, const idVec3 & offset )
 	{
 		for( int s = 0; model != NULL && s < model->NumSurfaces(); s++ )
 		{
 			const modelSurface_t* surf = model->Surface( s );
-			if( surf->geometry == NULL || surf->shader == NULL || surf->shader->Coverage() != MC_TRANSLUCENT || !R_MaterialInReflections( surf->shader ) )
+			if( surf->geometry == NULL || surf->shader == NULL || surf->shader->Coverage() != MC_TRANSLUCENT || ( !all && !R_MaterialInReflections( surf->shader ) ) )
 			{
 				continue;
 			}
