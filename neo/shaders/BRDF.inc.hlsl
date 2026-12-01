@@ -231,7 +231,7 @@ static const float SPECULAR_AA_SIGMA2 = 0.15915494; // 1 / ( 2 pi ): the pixel f
 float SpecularAAFromVariance( float roughness, float variance, float2 params )
 {
 	const float alpha = roughness * roughness;
-	const float alpha2 = saturate( alpha * alpha + min( 2.0 * SPECULAR_AA_SIGMA2 * params.x * variance, params.y ) );
+	const float alpha2 = saturate( alpha * alpha + min( 2.0 * SPECULAR_AA_SIGMA2 * params.x * variance, abs( params.y ) ) );
 	return ( params.x > 0.0 ) ? sqrt( sqrt( alpha2 ) ) : roughness;
 }
 

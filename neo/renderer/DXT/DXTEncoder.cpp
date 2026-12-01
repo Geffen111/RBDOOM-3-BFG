@@ -6,6 +6,7 @@ Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014-2016 Kot in Action Creative Artel
 Copyright (C) 2016-2017 Dustin Land
 Copyright (C) 2014-2020 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -33,6 +34,10 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "DXTCodec_local.h"
 #include "DXTCodec.h"
+
+#include <atomic>
+#include <thread>
+#include <vector>
 
 #define INSET_COLOR_SHIFT		4		// inset the bounding box with ( range >> shift )
 #define INSET_ALPHA_SHIFT		5		// inset alpha channel
@@ -5865,6 +5870,85 @@ void idDxtEncoder::CompressImageR11G11B10_BC6Fast_SIMD( const byte* inBuf, byte*
 	CompressBlocksBC6H( &surface, outBuf, &settings );
 
 	delete[] fp16Buf;
+}
+
+/*
+========================
+idDxtEncoder::CompressImageBC7
+
+fork: BC7 (8 bpp, the same size as DXT5) with ISPCTextureCompressor. Images with any alpha below
+255 use the alpha profiles, opaque ones the colour profiles (better colour, alpha decodes as 255).
+The image is split into horizontal strips that are compressed in parallel.
+========================
+*/
+void idDxtEncoder::CompressImageBC7( const byte* inBuf, byte* outBuf, int width, int height, bool highQuality )
+{
+	if( width < 4 || height < 4 || ( width & 3 ) != 0 || ( height & 3 ) != 0 )
+	{
+		idLib::Warning( "Invalid dimensions for BC7 compression: %dx%d", width, height );
+		return;
+	}
+
+	this->width = width;
+	this->height = height;
+	this->outData = outBuf;
+
+	bool hasAlpha = false;
+	for( int i = 0; i < width * height && !hasAlpha; i++ )
+	{
+		hasAlpha = ( inBuf[ i * 4 + 3 ] != 255 );
+	}
+
+	bc7_enc_settings settings;
+	if( hasAlpha )
+	{
+		highQuality ? GetProfile_alpha_basic( &settings ) : GetProfile_alpha_veryfast( &settings );
+	}
+	else
+	{
+		highQuality ? GetProfile_basic( &settings ) : GetProfile_veryfast( &settings );
+	}
+
+	const int blockRows = height / 4;
+	const int rowsPerStrip = Max( 1, 16384 / width );	// about 64k pixels per job
+	const int numStrips = ( blockRows + rowsPerStrip - 1 ) / rowsPerStrip;
+	const int rowBytes = ( width / 4 ) * 16;
+
+	auto compressStrip = [&]( int strip )
+	{
+		const int firstRow = strip * rowsPerStrip;
+		const int rows = Min( rowsPerStrip, blockRows - firstRow );
+		rgba_surface surface;
+		surface.ptr = const_cast<uint8_t*>( inBuf + firstRow * 4 * width * 4 );
+		surface.width = width;
+		surface.height = rows * 4;
+		surface.stride = width * 4;
+		CompressBlocksBC7( &surface, outBuf + firstRow * rowBytes, &settings );
+	};
+
+	if( numStrips == 1 )
+	{
+		compressStrip( 0 );
+		return;
+	}
+
+	std::vector<std::thread> workers;
+	std::atomic<int> nextStrip( 0 );
+	const int numWorkers = Min( numStrips, Max( 1, ( int )std::thread::hardware_concurrency() ) );
+	for( int w = 0; w < numWorkers; w++ )
+	{
+		workers.emplace_back( [&]()
+		{
+			for( int strip = nextStrip++; strip < numStrips; strip = nextStrip++ )
+			{
+				compressStrip( strip );
+			}
+		} );
+	}
+	for( std::thread& t : workers )
+	{
+		t.join();
+	}
 }
 #endif // #if defined(USE_INTRINSICS_SSE) || defined(USE_INTRINSICS_NEON)
 

@@ -135,7 +135,7 @@ void main( PS_IN fragment, out PS_OUT result )
 	float4 specMapSRGB =	t_Specular.Sample( s_Material, specUV );
 	float4 specMap =		sRGBAToLinearRGBA( specMapSRGB );
 
-	float3 diffuseMap = sRGBToLinearRGB( ConvertYCoCgToRGB( YCoCG ) );
+	float3 diffuseMap = sRGBToLinearRGB( DecodeDiffuseMap( YCoCG, pc.rpSpecularAA.y ) );
 
 	// _currentNormals, exactly as builtin/gbuffer.ps.hlsl computes it
 	{

@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014-2025 Robert Beckebans
 Copyright (C) 2014-2016 Kot in Action Creative Artel
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -47,6 +48,8 @@ If you have questions concerning this license or the applicable additional terms
 #include "../libs/mesa/format_r11g11b10f.h"
 
 idCVar image_highQualityCompression( "image_highQualityCompression", "0", CVAR_BOOL, "Use high quality (slow) compression" );
+// fork: diffuse and default colour textures as BC7 instead of DXT5 (same size, better quality); changing it rebuilds the generated .bimage cache on load
+idCVar image_useBC7( "image_useBC7", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "compress diffuse and other colour textures as BC7 instead of DXT5 (same memory, better quality). Generated images are rebuilt when it changes; takes effect for images loaded after the change (vid_restart or the next map)" );
 
 /*
 ========================
@@ -203,6 +206,24 @@ void idBinaryImage::Load2DFromMemory( int width, int height, const byte* pic_con
 					dxt.CompressImageDXT5Fast( dxtPic, img.data, dxtWidth, dxtHeight );
 				}
 			}
+		}
+		else if( textureFormat == FMT_BC7 )
+		{
+			// fork: BC7, same size as DXT5. Diffuse maps are stored as plain RGB (not YCoCg); the lighting
+			// shaders are told per draw (rpSpecularAA.y < 0)
+#if defined(USE_INTRINSICS_SSE) || defined(USE_INTRINSICS_NEON)
+			idDxtEncoder dxt;
+			img.Alloc( dxtWidth * dxtHeight );
+			common->LoadPacifierBinarizeInfo( va( "(%d x %d) - BC7%s", width, height, image_highQualityCompression.GetBool() ? "HQ" : "" ) );
+			dxt.CompressImageBC7( dxtPic, img.data, dxtWidth, dxtHeight, image_highQualityCompression.GetBool() );
+#else
+			fileData.format = textureFormat = FMT_RGBA8;
+			img.Alloc( scaledWidth * scaledHeight * 4 );
+			for( int i = 0; i < img.dataSize; i++ )
+			{
+				img.data[ i ] = pic[ i ];
+			}
+#endif
 		}
 		else if( textureFormat == FMT_BC6H )
 		{
@@ -542,6 +563,24 @@ void idBinaryImage::Load2DAtlasMipchainFromMemory( int width, int height, const 
 					dxt.CompressImageDXT5Fast( dxtPic, img.data, dxtWidth, dxtHeight );
 				}
 			}
+		}
+		else if( textureFormat == FMT_BC7 )
+		{
+			// fork: BC7, same size as DXT5. Diffuse maps are stored as plain RGB (not YCoCg); the lighting
+			// shaders are told per draw (rpSpecularAA.y < 0)
+#if defined(USE_INTRINSICS_SSE) || defined(USE_INTRINSICS_NEON)
+			idDxtEncoder dxt;
+			img.Alloc( dxtWidth * dxtHeight );
+			common->LoadPacifierBinarizeInfo( va( "(%d x %d) - BC7%s", width, height, image_highQualityCompression.GetBool() ? "HQ" : "" ) );
+			dxt.CompressImageBC7( dxtPic, img.data, dxtWidth, dxtHeight, image_highQualityCompression.GetBool() );
+#else
+			fileData.format = textureFormat = FMT_RGBA8;
+			img.Alloc( scaledWidth * scaledHeight * 4 );
+			for( int i = 0; i < img.dataSize; i++ )
+			{
+				img.data[ i ] = pic[ i ];
+			}
+#endif
 		}
 		else if( textureFormat == FMT_BC6H )
 		{

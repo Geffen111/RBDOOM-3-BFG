@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2014-2016 Kot in Action Creative Artel
 Copyright (C) 2014-2020 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -113,6 +114,9 @@ public:
 
 #if ( defined(USE_INTRINSICS_SSE) || defined(USE_INTRINSICS_NEON) )
 	void	CompressImageR11G11B10_BC6Fast_SIMD( const byte* inBuf, byte* outBuf, int width, int height );
+
+	// fork: BC7 from RGBA8 with Intel's ISPC encoder
+	void	CompressImageBC7( const byte* inBuf, byte* outBuf, int width, int height, bool highQuality );
 #endif
 	// RB end
 

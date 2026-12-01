@@ -98,7 +98,7 @@ void main( PS_IN fragment, out PS_OUT result )
 
 	const float3 ambientLightVector = half3( 0.5f, 9.5f - 0.385f, 0.8925f );
 	float3 lightVector = normalize( ambientLightVector );
-	float3 diffuseMap = sRGBToLinearRGB( ConvertYCoCgToRGB( YCoCG ) );
+	float3 diffuseMap = sRGBToLinearRGB( DecodeDiffuseMap( YCoCG, pc.rpSpecularAA.y ) );
 
 	float3 localNormal;
 	// RB begin

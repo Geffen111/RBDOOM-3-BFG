@@ -243,7 +243,7 @@ void main( PS_IN fragment, out PS_OUT result )
 
 	float3 lightVector = normalize( fragment.texcoord0.xyz );
 	float3 viewVector = normalize( fragment.texcoord6.xyz );
-	float3 diffuseMap = sRGBToLinearRGB( ConvertYCoCgToRGB( YCoCG ) );
+	float3 diffuseMap = sRGBToLinearRGB( DecodeDiffuseMap( YCoCG, pc.rpSpecularAA.y ) );
 
 	float3 localNormal;
 	// RB begin

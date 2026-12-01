@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2013-2024 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -358,6 +359,13 @@ static half3 ConvertYCoCgToRGB( half4 YCoCg )
 	rgbColor.y = dot4( YCoCg, matrixCoCg1YtoRGB1Y );
 	rgbColor.z = dot4( YCoCg, matrixCoCg1YtoRGB1Z );
 	return rgbColor;
+}
+
+// fork: a diffuse map texel: YCoCg (DXT5) unless rgbFlag < 0 (a BC7 map stored as plain RGB;
+// the flag is pc.rpSpecularAA.y)
+static half3 DecodeDiffuseMap( half4 texel, float rgbFlag )
+{
+	return ( rgbFlag < 0.0 ) ? texel.rgb : ConvertYCoCgToRGB( texel );
 }
 
 static float2 CenterScale( float2 inTC, float2 centerScale )

@@ -1823,7 +1823,10 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 			}
 		}
 
-		const idVec4 specularAA( r_specularAA.GetFloat(), r_specularAAMax.GetFloat(), detailStrength, detailScale );
+		// fork: y's sign tells the lighting shaders the diffuse map is plain RGB (a BC7 one), not YCoCg
+		const bool rgbDiffuse = din->diffuseImage != NULL && din->diffuseImage->GetOpts().format == FMT_BC7 && din->diffuseImage->GetOpts().colorFormat != CFM_YCOCG_DXT5;
+		const float specularAAMax = Max( r_specularAAMax.GetFloat(), 1e-6f ) * ( rgbDiffuse ? -1.0f : 1.0f );
+		const idVec4 specularAA( r_specularAA.GetFloat(), specularAAMax, detailStrength, detailScale );
 		SetFragmentParm( RENDERPARM_SPECULAR_AA, specularAA.ToFloatPtr() );
 	}
 

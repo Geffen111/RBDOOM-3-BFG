@@ -6,6 +6,7 @@ Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2013-2025 Robert Beckebans
 Copyright (C) 2014-2016 Kot in Action Creative Artel
 Copyright (C) 2016-2017 Dustin Land
+Copyright (C) 2026 Geffen111
 Copyright (C) 2022 Stephen Pridham
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
@@ -147,6 +148,18 @@ int GetRowPitch( const textureFormat_t& format, int width )
 idImage::DeriveOpts
 ========================
 */
+extern idCVar image_useBC7;
+
+// fork: BC7 replaces DXT5 for colour textures of 2D images when the ISPC encoder is built in
+static bool R_UseBC7( textureType_t type )
+{
+#if defined(USE_INTRINSICS_SSE) || defined(USE_INTRINSICS_NEON)
+	return image_useBC7.GetBool() && type == DTT_2D;
+#else
+	return false;
+#endif
+}
+
 ID_INLINE void idImage::DeriveOpts()
 {
 	if( opts.format == FMT_NONE )
@@ -163,8 +176,9 @@ ID_INLINE void idImage::DeriveOpts()
 			case TD_DIFFUSE:
 				// TD_DIFFUSE gets only set to when its a diffuse texture for an interaction
 				opts.gammaMips = true;
-				opts.format = FMT_DXT5;
-				opts.colorFormat = CFM_YCOCG_DXT5;
+				// fork: BC7 keeps diffuse maps as plain RGB; YCoCg only helps DXT5
+				opts.format = R_UseBC7( opts.textureType ) ? FMT_BC7 : FMT_DXT5;
+				opts.colorFormat = ( opts.format == FMT_BC7 ) ? CFM_DEFAULT : CFM_YCOCG_DXT5;
 				break;
 
 			case TD_SPECULAR:
@@ -187,7 +201,7 @@ ID_INLINE void idImage::DeriveOpts()
 
 			case TD_DEFAULT:
 				opts.gammaMips = true;
-				opts.format = FMT_DXT5;
+				opts.format = R_UseBC7( opts.textureType ) ? FMT_BC7 : FMT_DXT5;
 				opts.colorFormat = CFM_DEFAULT;
 				break;
 
@@ -307,7 +321,7 @@ ID_INLINE void idImage::DeriveOpts()
 			{
 				temp_width >>= 1;
 				temp_height >>= 1;
-				if( ( opts.format == FMT_DXT1 || opts.format == FMT_DXT5 || opts.format == FMT_BC6H || opts.format == FMT_ETC1_RGB8_OES ) &&
+				if( ( opts.format == FMT_DXT1 || opts.format == FMT_DXT5 || opts.format == FMT_BC6H || opts.format == FMT_BC7 || opts.format == FMT_ETC1_RGB8_OES ) &&
 						( ( temp_width & 0x3 ) != 0 || ( temp_height & 0x3 ) != 0 ) )
 				{
 					break;
@@ -361,6 +375,12 @@ void idImage::GenerateImage( const byte* pic, int width, int height, textureFilt
 	}
 
 	DeriveOpts();
+
+	// fork: images made in code keep DXT5, as before BC7 (they're compressed on every start)
+	if( opts.format == FMT_BC7 )
+	{
+		opts.format = FMT_DXT5;
+	}
 
 	// RB: allow pic == NULL for internal framebuffer images
 	if( pic == NULL || opts.textureType == DTT_2D_MULTISAMPLE )
@@ -671,7 +691,12 @@ void idImage::ActuallyLoadImage( bool fromBackEnd, nvrhi::ICommandList* commandL
 	}
 	const bimageFile_t& header = im.GetFileHeader();
 
-	if( ( fileSystem->InProductionMode() && binaryFileTime != FILE_NOT_FOUND_TIMESTAMP ) || ( ( binaryFileTime != FILE_NOT_FOUND_TIMESTAMP )
+	// fork: BC7 is only made from source images; a DXT5 image with no source (the game's own
+	// .resources files) is kept as it is, with its own colour format
+	const bool keepDXT5 = ( binaryFileTime != FILE_NOT_FOUND_TIMESTAMP ) && header.format == FMT_DXT5 && opts.format == FMT_BC7 &&
+						  ( sourceFileTime == FILE_NOT_FOUND_TIMESTAMP || sourceFileTime == 0 ) && header.textureType == opts.textureType;
+
+	if( ( fileSystem->InProductionMode() && binaryFileTime != FILE_NOT_FOUND_TIMESTAMP ) || keepDXT5 || ( ( binaryFileTime != FILE_NOT_FOUND_TIMESTAMP )
 			&& ( header.colorFormat == opts.colorFormat )
 			// SRS: handle case when image read is cached and RGB565 format conversion is already done
 			// RB: allow R11G11B10 instead of BC6
