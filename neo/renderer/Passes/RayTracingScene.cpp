@@ -140,10 +140,17 @@ bool RayTracingScene::Init( nvrhi::IDevice* _device )
 
 void RayTracingScene::Clear()
 {
-	if( device && ( !blasCache.empty() || !skinnedBLAS.empty() ) )
+	bool held = !blasCache.empty() || !skinnedBLAS.empty();
+	for( const RetiredFrame& r : retired )
+	{
+		held = held || !r.resources.empty();
+	}
+	if( device && held )
 	{
 		device->waitForIdle();
 	}
+	ReleaseRetired();
+	freeSlots.clear();
 	blasCache.clear();
 	blasTriangles = 0;
 	numInstances = 0;
@@ -164,6 +171,70 @@ void RayTracingScene::Clear()
 	{
 		nextSlot = 0;
 		GetTextureSlot( globalImages->whiteImage );
+	}
+}
+
+// fork: a new renderer frame frees what was retired RT_RETIRE_FRAMES frames ago (or before): no
+// frame in flight can use it any more. Its bindless slots go back on the free list with it
+void RayTracingScene::BeginRetireFrame( int frame )
+{
+	const int bucket = ( ( frame % RT_RETIRE_FRAMES ) + RT_RETIRE_FRAMES ) % RT_RETIRE_FRAMES;
+	retireBucket = bucket;
+	RetiredFrame& r = retired[ bucket ];
+	if( r.frame == frame )
+	{
+		return;
+	}
+
+	for( nvrhi::IBuffer* buffer : r.slotBuffers )
+	{
+		auto it = bufferSlots.find( buffer );
+		if( it != bufferSlots.end() )
+		{
+			freeSlots.push_back( it->second );
+			bufferSlots.erase( it );
+		}
+	}
+	r.slotBuffers.clear();
+	r.resources.clear();
+	r.frame = frame;
+}
+
+void RayTracingScene::Retire( nvrhi::IResource* resource )
+{
+	if( resource != nullptr )
+	{
+		retired[ retireBucket ].resources.push_back( resource );
+	}
+}
+
+void RayTracingScene::RetireModel( const ModelBLAS& entry )
+{
+	Retire( entry.blas );
+	Retire( entry.extraBlas );
+	for( nvrhi::IBuffer* buffer : { entry.vertexBuffer.Get(), entry.indexBuffer.Get() } )
+	{
+		if( buffer != nullptr )
+		{
+			Retire( buffer );
+			// the slot keeps its descriptor until the buffer goes, so nothing can read a freed buffer
+			// through it, nor a new buffer at the same address be handed the stale slot
+			retired[ retireBucket ].slotBuffers.push_back( buffer );
+		}
+	}
+}
+
+void RayTracingScene::ReleaseRetired()
+{
+	for( RetiredFrame& r : retired )
+	{
+		for( nvrhi::IBuffer* buffer : r.slotBuffers )
+		{
+			bufferSlots.erase( buffer );
+		}
+		r.slotBuffers.clear();
+		r.resources.clear();
+		r.frame = -1;
 	}
 }
 
@@ -307,6 +378,7 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 		desc.isAccelStructBuildInput = true;
 		desc.initialState = nvrhi::ResourceStates::UnorderedAccess;
 		desc.keepInitialState = true;
+		Retire( skinnedPositions );
 		skinnedPositions = device->createBuffer( desc );
 		skinningSets.clear();
 	}
@@ -509,6 +581,7 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 			if( !complete )
 			{
 				// a buffer was missing: drop the entry so the next view builds it afresh
+				Retire( entry.blas );
 				skinnedBLAS.erase( g.key );
 				continue;
 			}
@@ -521,6 +594,7 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 				blasDesc.bottomLevelGeometries = geometries;
 				blasDesc.buildFlags = createFlags;
 				blasDesc.debugName = "BLAS skinned";
+				Retire( entry.blas );
 				entry.blas = device->createAccelStruct( blasDesc );
 				entry.numVerts = g.numVerts;
 				entry.numIndexes = g.numIndexes;
@@ -608,6 +682,7 @@ void RayTracingScene::AddSkinnedInstances( nvrhi::ICommandList* commandList, con
 	{
 		if( skinnedUpdate - it->second.lastUsed > 600 )
 		{
+			Retire( it->second.blas );
 			it = skinnedBLAS.erase( it );
 		}
 		else
@@ -823,6 +898,7 @@ const RayTracingScene::ModelBLAS* RayTracingScene::GetBLAS( nvrhi::ICommandList*
 		{
 			return &cached;
 		}
+		RetireModel( it->second );
 		blasCache.erase( it );
 	}
 
@@ -934,13 +1010,47 @@ void RayTracingScene::WriteDescriptor( uint32_t slot, const nvrhi::BindingSetIte
 {
 	if( slot >= descriptorCapacity )
 	{
-		while( descriptorCapacity <= slot )
-		{
-			descriptorCapacity *= 2;
-		}
-		device->resizeDescriptorTable( descriptorTable, descriptorCapacity, true );
+		GrowDescriptorTable( slot );
 	}
 	device->writeDescriptorTable( descriptorTable, item );
+}
+
+// fork: a bigger table is a new one, every slot written again, and the old one retired:
+// resizeDescriptorTable would hand the old descriptors back to the heap at once, while command
+// lists recorded earlier (this frame's, and frames still in flight) point the shaders at them
+void RayTracingScene::GrowDescriptorTable( uint32_t slot )
+{
+	uint32_t capacity = descriptorCapacity;
+	while( capacity <= slot )
+	{
+		capacity *= 2;
+	}
+
+	nvrhi::DescriptorTableHandle table = device->createDescriptorTable( bindlessLayout );
+	if( !table )
+	{
+		common->FatalError( "RT: could not grow the bindless descriptor table" );
+	}
+	device->resizeDescriptorTable( table, capacity, false );
+
+	Retire( descriptorTable );
+	descriptorTable = table;
+	descriptorCapacity = capacity;
+
+	for( auto& it : textureSlots )
+	{
+		nvrhi::ITexture* texture = ( nvrhi::ITexture* )it.first->GetTextureID();
+		if( texture == nullptr || texture->getDesc().dimension != nvrhi::TextureDimension::Texture2D )
+		{
+			texture = ( nvrhi::ITexture* )globalImages->whiteImage->GetTextureID();
+		}
+		it.second.texture = texture;
+		device->writeDescriptorTable( descriptorTable, nvrhi::BindingSetItem::Texture_SRV( it.second.slot, texture ) );
+	}
+	for( auto& it : bufferSlots )
+	{
+		device->writeDescriptorTable( descriptorTable, nvrhi::BindingSetItem::RawBuffer_SRV( it.second, it.first ) );
+	}
 }
 
 uint32_t RayTracingScene::GetTextureSlot( idImage* image )
@@ -979,7 +1089,17 @@ uint32_t RayTracingScene::GetBufferSlot( nvrhi::IBuffer* buffer )
 		return it->second;
 	}
 
-	const uint32_t slot = nextSlot++;
+	uint32_t slot;
+	if( !freeSlots.empty() )
+	{
+		// a retired buffer's, released frames ago
+		slot = freeSlots.back();
+		freeSlots.pop_back();
+	}
+	else
+	{
+		slot = nextSlot++;
+	}
 	bufferSlots[ buffer ] = slot;
 	WriteDescriptor( slot, nvrhi::BindingSetItem::RawBuffer_SRV( slot, buffer ) );
 	return slot;
@@ -1186,6 +1306,31 @@ bool RayTracingScene::Update( nvrhi::ICommandList* commandList, const viewDef_t*
 		return false;
 	}
 
+	BeginRetireFrame( tr.frameCount );
+
+	// r_rtDebugChurn: every N frames let go of every cached BLAS, as a stress test of their release
+	// while frames are in flight; negative frees them at once, as the scene did before (GPU faults)
+	const int churn = r_rtDebugChurn.GetInteger();
+	if( churn != 0 && tr.frameCount != churnFrame && ( tr.frameCount % abs( churn ) ) == 0 )
+	{
+		churnFrame = tr.frameCount;
+		if( churn > 0 )
+		{
+			for( auto& it : blasCache )
+			{
+				RetireModel( it.second );
+			}
+			for( auto& it : skinnedBLAS )
+			{
+				Retire( it.second.blas );
+			}
+		}
+		blasCache.clear();
+		skinnedBLAS.clear();
+		geometries.clear();
+		numStaticGeometries = 0;
+	}
+
 	// the hit tables also serve the shadow rays, to alpha test grates and fences
 	const bool tables = InitBindless();
 	reflections = reflections && tables;
@@ -1286,6 +1431,7 @@ bool RayTracingScene::Update( nvrhi::ICommandList* commandList, const viewDef_t*
 		tlasDesc.isTopLevel = true;
 		tlasDesc.topLevelMaxInstances = tlasCapacity;
 		tlasDesc.debugName = "RT TLAS";
+		Retire( tlas );
 		tlas = device->createAccelStruct( tlasDesc );
 		if( !tlas )
 		{

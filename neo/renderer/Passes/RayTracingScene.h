@@ -268,6 +268,30 @@ private:
 	bool													reflectionScene = false;	// this Update included the reflection geometry
 	std::vector<nvrhi::IBuffer*>							skinnedHitBuffers;
 
+	// fork: what the scene lets go of, held until no frame still in flight can use it. NVRHI keeps
+	// alive what a command list names, but a TLAS rebuilt in place drops its BLASes as soon as the
+	// new build is recorded, the bindless table reads buffers without holding them, and growing the
+	// table in place hands its old descriptors straight back to the heap. A frame queued ahead on
+	// the GPU (more of them at a high com_engineHz) would then trace freed memory: a GPU page fault.
+	// Held per renderer frame and released RT_RETIRE_FRAMES frames later (more than NUM_FRAME_DATA).
+	static const int						RT_RETIRE_FRAMES = 5;
+	struct RetiredFrame
+	{
+		int									frame = -1;
+		std::vector<nvrhi::ResourceHandle>	resources;
+		std::vector<nvrhi::IBuffer*>		slotBuffers;	// their bindless slots come free with them
+	};
+	RetiredFrame							retired[ RT_RETIRE_FRAMES ];
+	int										retireBucket = 0;
+	int										churnFrame = -1;		// r_rtDebugChurn
+	std::vector<uint32_t>					freeSlots;
+
+	void					BeginRetireFrame( int frame );
+	void					Retire( nvrhi::IResource* resource );
+	void					RetireModel( const ModelBLAS& entry );
+	void					ReleaseRetired();		// all of it; the GPU must be idle
+	void					GrowDescriptorTable( uint32_t slot );
+
 	// skinned meshes: skins this view's skinned shadow casters and adds their instances
 	void					AddSkinnedInstances( nvrhi::ICommandList* commandList, const viewDef_t* viewDef, bool reflections );
 	bool					InitSkinning();
