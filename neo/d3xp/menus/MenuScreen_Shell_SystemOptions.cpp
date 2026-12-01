@@ -57,6 +57,14 @@ extern idCVar r_parallaxDerivedScale;
 extern idCVar r_specularAA;
 extern idCVar r_tonemap;
 extern idCVar r_bloom;
+extern idCVar r_rtShadowsDenoise;
+extern idCVar r_contactShadows;
+extern idCVar r_areaLightRadius;
+extern idCVar r_volumetricFogVolumes;
+extern idCVar r_decalDetail;
+extern idCVar r_wetness;
+extern idCVar r_clearCoat;
+extern idCVar r_glassRefraction;
 extern idCVar r_graphicsAPI;
 int R_DLSSMenuState();
 int R_DLSSRRMenuState();
@@ -104,6 +112,30 @@ static int R_ParallaxMenuLevel()
 	}
 	const float scale = r_parallaxDerivedScale.GetFloat();
 	return ( scale <= 0.375f ) ? 1 : ( ( scale <= 0.75f ) ? 2 : 3 );
+}
+
+// fork: the menu's contact shadow setting: 0 off, then short, medium and long by the march length
+static const float contactShadowLevels[] = { 0.0f, 4.0f, 8.0f, 16.0f };
+static int R_ContactShadowsMenuLevel()
+{
+	const float length = r_contactShadows.GetFloat();
+	return ( length <= 0.0f ) ? 0 : ( ( length <= 6.0f ) ? 1 : ( ( length <= 12.0f ) ? 2 : 3 ) );
+}
+
+// fork: the menu's fog volume setting: 0 off, then light, medium and heavy by r_volumetricFogVolumes
+static const float fogVolumeLevels[] = { 0.0f, 0.15f, 0.3f, 0.6f };
+static int R_FogVolumesMenuLevel()
+{
+	const float scale = r_volumetricFogVolumes.GetFloat();
+	return ( scale <= 0.0f ) ? 0 : ( ( scale <= 0.2f ) ? 1 : ( ( scale <= 0.45f ) ? 2 : 3 ) );
+}
+
+// fork: the menu's wetness setting: 0 dry, then damp, wet and soaked
+static const float wetnessLevels[] = { 0.0f, 0.35f, 0.7f, 1.0f };
+static int R_WetnessMenuLevel()
+{
+	const float wetness = r_wetness.GetFloat();
+	return ( wetness <= 0.0f ) ? 0 : ( ( wetness <= 0.5f ) ? 1 : ( ( wetness <= 0.85f ) ? 2 : 3 ) );
 }
 
 // the menu's specular anti-aliasing setting: 0 off, 1 normal (r_specularAA 1), 2 strong (2)
@@ -232,6 +264,30 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler* data )
 
 	control = new( TAG_SWF ) idMenuWidget_ControlButton();
 	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Shadow Denoiser" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_SHADOW_DENOISE );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_SHADOW_DENOISE );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Contact Shadows" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_CONTACT_SHADOWS );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_CONTACT_SHADOWS );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Light Size" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_LIGHT_SIZE );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_LIGHT_SIZE );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
 	control->SetLabel( "Ray Traced Reflections" );
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_RT_REFLECTIONS );
 	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
@@ -264,6 +320,14 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler* data )
 
 	control = new( TAG_SWF ) idMenuWidget_ControlButton();
 	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Fog Volumes" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_FOG_VOLUMES );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_FOG_VOLUMES );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
 	control->SetLabel( "Ambient Dust" );
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_AMBIENT_DUST );
 	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
@@ -292,6 +356,38 @@ void idMenuScreen_Shell_SystemOptions::Initialize( idMenuHandler* data )
 	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_PARALLAX );
 	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
 	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_PARALLAX );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Decal Detail" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_DECAL_DETAIL );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_DECAL_DETAIL );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Wetness" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_WETNESS );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_WETNESS );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Clear Coat" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_CLEAR_COAT );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_CLEAR_COAT );
+	options->AddChild( control );
+
+	control = new( TAG_SWF ) idMenuWidget_ControlButton();
+	control->SetOptionType( OPTION_SLIDER_TEXT );
+	control->SetLabel( "Glass Refraction" );
+	control->SetDataSource( &systemData, idMenuDataSource_SystemSettings::SYSTEM_FIELD_GLASS_REFRACTION );
+	control->SetupEvents( DEFAULT_REPEAT_TIME, options->GetChildren().Num() );
+	control->AddEventAction( WIDGET_EVENT_PRESS ).Set( WIDGET_ACTION_COMMAND, idMenuDataSource_SystemSettings::SYSTEM_FIELD_GLASS_REFRACTION );
 	options->AddChild( control );
 
 	control = new( TAG_SWF ) idMenuWidget_ControlButton();
@@ -670,6 +766,14 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::LoadData
 	originalSpecularAA = r_specularAA.GetFloat();
 	originalTonemap = r_tonemap.GetInteger();
 	originalBloom = r_bloom.GetFloat();
+	originalShadowDenoise = r_rtShadowsDenoise.GetInteger();
+	originalContactShadows = r_contactShadows.GetFloat();
+	originalLightSize = r_areaLightRadius.GetFloat();
+	originalFogVolumes = r_volumetricFogVolumes.GetFloat();
+	originalDecalDetail = r_decalDetail.GetInteger();
+	originalWetness = r_wetness.GetFloat();
+	originalClearCoat = r_clearCoat.GetFloat();
+	originalGlassRefraction = r_glassRefraction.GetInteger();
 
 	const int fullscreen = r_fullscreen.GetInteger();
 	if( fullscreen > 0 )
@@ -954,6 +1058,69 @@ void idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::AdjustFi
 			{
 				r_volumetricFogDensity.SetFloat( densities[ level ] );
 			}
+			break;
+		}
+		case SYSTEM_FIELD_SHADOW_DENOISE:
+		{
+			static const int numValues = 2;
+			static const int values[numValues] = { 0, 1 };
+			r_rtShadowsDenoise.SetInteger( AdjustOption( r_rtShadowsDenoise.GetInteger(), values, numValues, adjustAmount ) );
+			break;
+		}
+		case SYSTEM_FIELD_CONTACT_SHADOWS:
+		{
+			static const int numValues = 4;
+			static const int values[numValues] = { 0, 1, 2, 3 };
+			r_contactShadows.SetFloat( contactShadowLevels[ AdjustOption( R_ContactShadowsMenuLevel(), values, numValues, adjustAmount ) ] );
+			break;
+		}
+		case SYSTEM_FIELD_LIGHT_SIZE:
+		{
+			// point lights, or sphere lights as large as the soft shadows' lights
+			static const int numValues = 2;
+			static const int values[numValues] = { 0, 1 };
+			const int level = AdjustOption( r_areaLightRadius.GetFloat() != 0.0f ? 1 : 0, values, numValues, adjustAmount );
+			r_areaLightRadius.SetFloat( level > 0 ? -1.0f : 0.0f );
+			break;
+		}
+		case SYSTEM_FIELD_FOG_VOLUMES:
+		{
+			// they thicken the volumetric fog, so they need it on
+			if( !r_volumetricFog.GetBool() )
+			{
+				break;
+			}
+			static const int numValues = 4;
+			static const int values[numValues] = { 0, 1, 2, 3 };
+			r_volumetricFogVolumes.SetFloat( fogVolumeLevels[ AdjustOption( R_FogVolumesMenuLevel(), values, numValues, adjustAmount ) ] );
+			break;
+		}
+		case SYSTEM_FIELD_DECAL_DETAIL:
+		{
+			static const int numValues = 2;
+			static const int values[numValues] = { 0, 1 };
+			r_decalDetail.SetInteger( AdjustOption( r_decalDetail.GetInteger(), values, numValues, adjustAmount ) );
+			break;
+		}
+		case SYSTEM_FIELD_WETNESS:
+		{
+			static const int numValues = 4;
+			static const int values[numValues] = { 0, 1, 2, 3 };
+			r_wetness.SetFloat( wetnessLevels[ AdjustOption( R_WetnessMenuLevel(), values, numValues, adjustAmount ) ] );
+			break;
+		}
+		case SYSTEM_FIELD_CLEAR_COAT:
+		{
+			static const int numValues = 2;
+			static const int values[numValues] = { 0, 1 };
+			r_clearCoat.SetFloat( float( AdjustOption( r_clearCoat.GetFloat() > 0.0f ? 1 : 0, values, numValues, adjustAmount ) ) );
+			break;
+		}
+		case SYSTEM_FIELD_GLASS_REFRACTION:
+		{
+			static const int numValues = 2;
+			static const int values[numValues] = { 0, 1 };
+			r_glassRefraction.SetInteger( AdjustOption( r_glassRefraction.GetInteger(), values, numValues, adjustAmount ) );
 			break;
 		}
 		case SYSTEM_FIELD_AMBIENT_DUST:
@@ -1323,6 +1490,45 @@ idSWFScriptVar idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings
 			static const char* levels[] = { "#str_swf_disabled", "Light", "Medium", "Heavy" };
 			return levels[ R_VolumetricFogMenuLevel() ];
 		}
+		case SYSTEM_FIELD_SHADOW_DENOISE:
+		{
+			return r_rtShadowsDenoise.GetBool() ? "#str_swf_enabled" : "#str_swf_disabled";
+		}
+		case SYSTEM_FIELD_CONTACT_SHADOWS:
+		{
+			static const char* levels[] = { "#str_swf_disabled", "Short", "Medium", "Long" };
+			return levels[ R_ContactShadowsMenuLevel() ];
+		}
+		case SYSTEM_FIELD_LIGHT_SIZE:
+		{
+			return ( r_areaLightRadius.GetFloat() != 0.0f ) ? "Match Shadows" : "Point";
+		}
+		case SYSTEM_FIELD_FOG_VOLUMES:
+		{
+			if( !r_volumetricFog.GetBool() )
+			{
+				return "Needs Volumetric Fog";
+			}
+			static const char* levels[] = { "#str_swf_disabled", "Light", "Medium", "Heavy" };
+			return levels[ R_FogVolumesMenuLevel() ];
+		}
+		case SYSTEM_FIELD_DECAL_DETAIL:
+		{
+			return r_decalDetail.GetBool() ? "#str_swf_enabled" : "#str_swf_disabled";
+		}
+		case SYSTEM_FIELD_WETNESS:
+		{
+			static const char* levels[] = { "Dry", "Damp", "Wet", "Soaked" };
+			return levels[ R_WetnessMenuLevel() ];
+		}
+		case SYSTEM_FIELD_CLEAR_COAT:
+		{
+			return ( r_clearCoat.GetFloat() > 0.0f ) ? "#str_swf_enabled" : "#str_swf_disabled";
+		}
+		case SYSTEM_FIELD_GLASS_REFRACTION:
+		{
+			return r_glassRefraction.GetBool() ? "#str_swf_enabled" : "#str_swf_disabled";
+		}
 		case SYSTEM_FIELD_AMBIENT_DUST:
 		{
 			if( !r_volumetricFog.GetBool() )
@@ -1516,7 +1722,11 @@ bool idMenuScreen_Shell_SystemOptions::idMenuDataSource_SystemSettings::IsDataCh
 			originalParticleTint != r_particleEnvTint.GetFloat() ||
 			originalParallax != r_parallaxOcclusion.GetInteger() || originalParallaxScale != r_parallaxDerivedScale.GetFloat() ||
 			originalSpecularAA != r_specularAA.GetFloat() ||
-			originalTonemap != r_tonemap.GetInteger() || originalBloom != r_bloom.GetFloat() )
+			originalTonemap != r_tonemap.GetInteger() || originalBloom != r_bloom.GetFloat() ||
+			originalShadowDenoise != r_rtShadowsDenoise.GetInteger() || originalContactShadows != r_contactShadows.GetFloat() ||
+			originalLightSize != r_areaLightRadius.GetFloat() || originalFogVolumes != r_volumetricFogVolumes.GetFloat() ||
+			originalDecalDetail != r_decalDetail.GetInteger() || originalWetness != r_wetness.GetFloat() ||
+			originalClearCoat != r_clearCoat.GetFloat() || originalGlassRefraction != r_glassRefraction.GetInteger() )
 	{
 		return true;
 	}

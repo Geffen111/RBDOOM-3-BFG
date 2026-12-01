@@ -1375,14 +1375,22 @@ public:
 			SYSTEM_FIELD_DLSS_RR,			// fork: DLSS Ray Reconstruction
 			SYSTEM_FIELD_RT_SHADOWS,		// fork: ray traced shadows
 			SYSTEM_FIELD_RT_SHADOW_SOFTNESS,
+			SYSTEM_FIELD_SHADOW_DENOISE,	// fork: soft shadow denoiser on any GPU
+			SYSTEM_FIELD_CONTACT_SHADOWS,	// fork: screen space contact shadows
+			SYSTEM_FIELD_LIGHT_SIZE,		// fork: sphere area lights
 			SYSTEM_FIELD_RT_REFLECTIONS,	// fork: ray traced reflections
 			SYSTEM_FIELD_RT_AO,				// fork: ray traced ambient occlusion
 			SYSTEM_FIELD_RT_GI,				// fork: ray traced light grid (bounced light)
 			SYSTEM_FIELD_VOLUMETRIC_FOG,	// fork: lit volumetric fog
+			SYSTEM_FIELD_FOG_VOLUMES,		// fork: Doom 3 fog lights thicken the volumetric fog
 			SYSTEM_FIELD_AMBIENT_DUST,		// fork: dust motes lit by the fog
 			SYSTEM_FIELD_SOFT_PARTICLES,	// fork: particles fade into geometry
 			SYSTEM_FIELD_PARTICLE_TINT,		// fork: particles take on the colour of the light round them
 			SYSTEM_FIELD_PARALLAX,			// fork: parallax occlusion mapping
+			SYSTEM_FIELD_DECAL_DETAIL,		// fork: relief and wetness under blood and scorch decals
+			SYSTEM_FIELD_WETNESS,			// fork: wet surfaces
+			SYSTEM_FIELD_CLEAR_COAT,		// fork: clear lacquer coat
+			SYSTEM_FIELD_GLASS_REFRACTION,	// fork: rough glass refraction
 			SYSTEM_FIELD_SPECULAR_AA,		// fork: specular anti-aliasing
 			SYSTEM_FIELD_TONEMAP,			// fork: tone curve (default, AgX, PBR Neutral)
 			SYSTEM_FIELD_BLOOM,				// fork: bloom strength
@@ -1453,6 +1461,14 @@ public:
 		float originalSpecularAA;
 		int originalTonemap;
 		float originalBloom;
+		int originalShadowDenoise;		// fork: this batch's options
+		float originalContactShadows;
+		float originalLightSize;
+		float originalFogVolumes;
+		int originalDecalDetail;
+		float originalWetness;
+		float originalClearCoat;
+		int originalGlassRefraction;
 
 		idList<vidMode_t>			modeList;
 	};
