@@ -86,6 +86,7 @@ bool		SL_UpgradeInterface( void** iface );	// factory or device -> Streamline pr
 bool		SL_GetNativeInterface( void* proxy, void** native );
 void		SL_SetDevice( ID3D12Device* device );
 void		SL_BeforeSwapChainChange();				// frame generation off before a resize or mode switch
+void		SL_PauseFrameGen( int presents );		// off for the next presents (a screenshot's extra ones)
 
 void		SL_SimulationStart();
 void		SL_SimulationEnd();
@@ -129,6 +130,7 @@ inline bool	SL_GetNativeInterface( void*, void** )
 }
 inline void	SL_SetDevice( ID3D12Device* ) {}
 inline void	SL_BeforeSwapChainChange() {}
+inline void	SL_PauseFrameGen( int ) {}
 inline void	SL_SimulationStart() {}
 inline void	SL_SimulationEnd() {}
 inline void	SL_CommandsTaken( bool ) {}

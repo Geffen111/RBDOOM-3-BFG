@@ -108,7 +108,7 @@ int			reflexModeSet = -1;
 int			reflexLimitSet = -1;
 int			frameGenSet = -1;			// frames shown per rendered frame, 1 = off
 int			frameGenMax = 1;
-int			frameGenSuspend = 0;		// presents to keep frame generation off for (resize, mode switch)
+int			frameGenSuspend = 0;		// presents to keep frame generation off for (resize, mode switch, screenshot)
 uint32_t	dlssgStatus = 0;
 uint32_t	presentedSum = 0;			// frames DLSS-G reports shown, over the last presentedCount presents
 uint32_t	presentedCount = 0;
@@ -541,12 +541,19 @@ void SL_SetDevice( ID3D12Device* device )
 
 void SL_BeforeSwapChainChange()
 {
+	SL_PauseFrameGen( 3 );
+}
+
+// a screenshot presents the same game frame again with no simulation in between, which frame
+// generation (and the Reflex markers it checks) would take for a broken frame sequence
+void SL_PauseFrameGen( int presents )
+{
 	if( !slActive )
 	{
 		return;
 	}
 	SetFrameGen( 1 );
-	frameGenSuspend = 3;
+	frameGenSuspend = Max( frameGenSuspend, presents );
 }
 
 /*

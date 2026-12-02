@@ -1343,6 +1343,9 @@ void idRenderSystemLocal::TakeScreenshot( int widthIgnored, int heightIgnored, c
 	// make sure the game / draw thread has completed
 	commonLocal.WaitGameThread();
 
+	// fork: no generated frames around the extra presents below
+	SL_PauseFrameGen( 6 );
+
 	// discard anything currently on the list
 	tr.SwapCommandBuffers( NULL, NULL, NULL, NULL, NULL, NULL );
 

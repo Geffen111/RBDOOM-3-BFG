@@ -3,6 +3,7 @@
 
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -818,16 +819,21 @@ void Cmd_SetViewpos_f( const idCmdArgs& args )
 		return;
 	}
 
-	if( ( args.Argc() != 4 ) && ( args.Argc() != 5 ) )
+	// fork: an optional pitch, so a spotReport view can be restored exactly
+	if( args.Argc() < 4 || args.Argc() > 6 )
 	{
-		gameLocal.Printf( "usage: setviewpos <x> <y> <z> <yaw>\n" );
+		gameLocal.Printf( "usage: setviewpos <x> <y> <z> [yaw] [pitch]\n" );
 		return;
 	}
 
 	angles.Zero();
-	if( args.Argc() == 5 )
+	if( args.Argc() >= 5 )
 	{
 		angles.yaw = atof( args.Argv( 4 ) );
+	}
+	if( args.Argc() == 6 )
+	{
+		angles.pitch = atof( args.Argv( 5 ) );
 	}
 
 	for( i = 0 ; i < 3 ; i++ )
@@ -837,6 +843,139 @@ void Cmd_SetViewpos_f( const idCmdArgs& args )
 	origin.z -= pm_normalviewheight.GetFloat() - 0.25f;
 
 	player->Teleport( origin, angles, NULL );
+}
+
+/*
+==================
+Cmd_SpotReport_f
+
+fork: an engine screenshot with a text file beside it naming the map, the view position (as a
+setviewpos line that restores it) and the settings, for reporting what is seen at a spot:
+screenshots/spot-<map>-<date>-<time>.png and .txt in the game folder. In game the key named by
+com_spotReportKey (Backspace by default) runs it. Any arguments are written into the file as a note.
+==================
+*/
+// a value differs from its default; numbers compare by value, as some defaults are written "5120.0f"
+static bool SpotReport_Differs( const idCVar* cvar )
+{
+	const char* value = cvar->GetString();
+	idStr def = cvar->GetDefaultString();
+	if( idStr::Icmp( value, def ) == 0 )
+	{
+		return false;
+	}
+	def.StripTrailingOnce( "f" );
+	if( idStr::IsNumeric( value ) && idStr::IsNumeric( def ) )
+	{
+		return atof( value ) != atof( def );
+	}
+	return true;
+}
+
+static void SpotReport_WriteCVars( idFile* f, const char* title, int flags, bool onlyChanged, int skipFlags )
+{
+	idDict dict;
+	cvarSystem->MoveCVarsToDict( flags, dict, false );
+
+	idList<idStr> names;
+	for( int i = 0; i < dict.GetNumKeyVals(); i++ )
+	{
+		const idStr& name = dict.GetKeyVal( i )->GetKey();
+		const idCVar* cvar = cvarSystem->Find( name );
+		if( cvar == NULL || ( skipFlags != 0 && ( cvar->GetFlags() & skipFlags ) != 0 ) || ( onlyChanged && !SpotReport_Differs( cvar ) ) )
+		{
+			continue;
+		}
+		names.Append( name );
+	}
+	names.SortWithTemplate( idSort_Str() );
+
+	f->Printf( "\n// %s (%d)\n", title, names.Num() );
+	for( int i = 0; i < names.Num(); i++ )
+	{
+		const idCVar* cvar = cvarSystem->Find( names[ i ] );
+		const char* value = cvar->GetString();
+		if( SpotReport_Differs( cvar ) )
+		{
+			f->Printf( "%-36s \"%s\"    // default \"%s\"\n", names[ i ].c_str(), value, cvar->GetDefaultString() );
+		}
+		else
+		{
+			f->Printf( "%-36s \"%s\"\n", names[ i ].c_str(), value );
+		}
+	}
+}
+
+void Cmd_SpotReport_f( const idCmdArgs& args )
+{
+	idPlayer* player = gameLocal.GetLocalPlayer();
+	if( player == NULL || gameLocal.GetMapName() == NULL || gameLocal.GetMapName()[ 0 ] == '\0' )
+	{
+		gameLocal.Printf( "spotReport: no map is running\n" );
+		return;
+	}
+
+	idVec3 origin;
+	idMat3 axis;
+	const renderView_t* view = player->GetRenderView();
+	if( view != NULL )
+	{
+		origin = view->vieworg;
+		axis = view->viewaxis;
+	}
+	else
+	{
+		player->GetViewPos( origin, axis );
+	}
+	const idAngles angles = axis.ToAngles();
+
+	idStr mapName = gameLocal.GetMapName();		// maps/game/alphalabs1.map
+	mapName.StripFileExtension();
+	idStr mapArg = mapName;
+	mapArg.StripLeadingOnce( "maps/" );			// game/alphalabs1, as +map takes it
+	idStr mapShort = mapName;
+	mapShort.StripPath();
+
+	time_t now;
+	time( &now );
+	const struct tm* t = localtime( &now );
+	idStr base;
+	sprintf( base, "screenshots/spot-%s-%04d%02d%02d-%02d%02d%02d", mapShort.c_str(),
+			 1900 + t->tm_year, 1 + t->tm_mon, t->tm_mday, t->tm_hour, t->tm_min, t->tm_sec );
+
+	// beside the screenshot, which the renderer writes under fs_basepath
+	const idStr textName = base + ".txt";
+	idFile* f = fileSystem->OpenFileWrite( textName, "fs_basepath" );
+	if( f == NULL )
+	{
+		gameLocal.Printf( "spotReport: could not write %s\n", textName.c_str() );
+		return;
+	}
+
+	f->Printf( "// spotReport %04d-%02d-%02d %02d:%02d:%02d\n", 1900 + t->tm_year, 1 + t->tm_mon, t->tm_mday, t->tm_hour, t->tm_min, t->tm_sec );
+	f->Printf( "// %s\n", cvarSystem->GetCVarString( "si_version" ) );
+	if( args.Argc() > 1 )
+	{
+		f->Printf( "// note: %s\n", args.Args() );
+	}
+	f->Printf( "// map: %s    game time: %.2f s\n", mapArg.c_str(), MS2SEC( gameLocal.time ) );
+	f->Printf( "// view: (%s)  yaw %.2f  pitch %.2f  roll %.2f\n", origin.ToString( 2 ), angles.yaw, angles.pitch, angles.roll );
+	// setviewpos takes the standing eye height above the player's origin (the eye itself moves with pitch)
+	const idVec3 playerOrigin = player->GetPhysics()->GetOrigin();
+	f->Printf( "// player origin: (%s)\n", playerOrigin.ToString( 2 ) );
+	f->Printf( "// restore: +map %s, then setviewpos %.2f %.2f %.2f %.2f %.2f (a cheat)\n", mapArg.c_str(),
+			   playerOrigin.x, playerOrigin.y, playerOrigin.z + pm_normalviewheight.GetFloat() - 0.25f, angles.yaw, angles.pitch );
+	f->Printf( "// window: %d x %d\n", renderSystem->GetWidth(), renderSystem->GetHeight() );
+	f->Printf( "// the screenshot is the engine's own render: ReShade effects and generated frames are not in it\n" );
+
+	SpotReport_WriteCVars( f, "renderer settings", CVAR_RENDERER, false, 0 );
+	SpotReport_WriteCVars( f, "other settings that differ from their defaults", CVAR_ALL, true, CVAR_RENDERER | CVAR_ROM | CVAR_INIT );
+
+	fileSystem->CloseFile( f );
+
+	// the screenshot renders the frame again, right after this command (ahead of anything else queued)
+	cmdSystem->BufferCommandText( CMD_EXEC_INSERT, va( "screenshot \"%s.png\"\n", base.c_str() ) );
+	gameLocal.Printf( "spotReport: %s.png and .txt\n", base.c_str() );
 }
 
 /*
@@ -2802,6 +2941,7 @@ void idGameLocal::InitConsoleCommands()
 	cmdSystem->AddCommand( "where",					Cmd_GetViewpos_f,			CMD_FL_GAME | CMD_FL_CHEAT,	"prints the current view position" );
 	cmdSystem->AddCommand( "getviewpos",			Cmd_GetViewpos_f,			CMD_FL_GAME | CMD_FL_CHEAT,	"prints the current view position" );
 	cmdSystem->AddCommand( "setviewpos",			Cmd_SetViewpos_f,			CMD_FL_GAME | CMD_FL_CHEAT,	"sets the current view position" );
+	cmdSystem->AddCommand( "spotReport",			Cmd_SpotReport_f,			CMD_FL_GAME,				"takes a screenshot and writes the map, view position and settings beside it" );
 	cmdSystem->AddCommand( "teleport",				Cmd_Teleport_f,				CMD_FL_GAME | CMD_FL_CHEAT,	"teleports the player to an entity location", idGameLocal::ArgCompletion_EntityName );
 	cmdSystem->AddCommand( "trigger",				Cmd_Trigger_f,				CMD_FL_GAME | CMD_FL_CHEAT,	"triggers an entity", idGameLocal::ArgCompletion_EntityName );
 	cmdSystem->AddCommand( "spawn",					Cmd_Spawn_f,				CMD_FL_GAME | CMD_FL_CHEAT,	"spawns a game entity", idCmdSystem::ArgCompletion_Decl<DECL_ENTITYDEF> );

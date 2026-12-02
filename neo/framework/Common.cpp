@@ -5,6 +5,7 @@ Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2012-2025 Robert Beckebans
 Copyright (C) 2022 Stephen Pridham
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -98,6 +99,9 @@ idCVar net_inviteOnly( "net_inviteOnly", "1", CVAR_BOOL | CVAR_ARCHIVE, "whether
 idCVar com_pause( "com_pause", "0", CVAR_BOOL | CVAR_SYSTEM | CVAR_NOCHEAT, "set to 1 to pause game, to 0 to unpause again" );
 // DG end
 idCVar com_activeApp( "com_activeApp", "1", CVAR_BOOL | CVAR_SYSTEM | CVAR_NOCHEAT, "this is set to 0 if running in background" );
+
+// fork: a key that runs spotReport in game, without a bind (the profile's default.cfg runs unbindall)
+idCVar com_spotReportKey( "com_spotReportKey", "BACKSPACE", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_NOCHEAT, "key that takes a spot report in game (screenshot, map, view position and settings), empty for none" );
 
 extern idCVar g_demoMode;
 
@@ -1905,6 +1909,11 @@ bool idCommonLocal::ProcessEvent( const sysEvent_t* event )
 	// in game, exec bindings for all key downs
 	if( event->evType == SE_KEY && event->evValue2 == 1 )
 	{
+		if( com_spotReportKey.GetString()[ 0 ] != '\0' && event->evValue == idKeyInput::StringToKeyNum( com_spotReportKey.GetString() ) )
+		{
+			cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "spotReport\n" );
+			return true;
+		}
 		idKeyInput::ExecKeyBinding( event->evValue );
 		return true;
 	}
