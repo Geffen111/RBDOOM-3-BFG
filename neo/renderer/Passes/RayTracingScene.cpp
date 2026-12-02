@@ -34,6 +34,17 @@ void RB_GetShaderTextureMatrix( const float* shaderRegisters, const textureStage
 
 // fork: set by RayTracingScene::Update, true while alpha tested static casters are ray traced
 static bool rtAlphaTestedShadows = false;
+// and the cvars the static BLASes are built by (see Update): a change builds them all again
+static int rtStaticRules = -1;
+
+extern idCVar r_forceShadowMapsOnAlphaTestedSurfaces;
+
+// the frontend's rule (R_AddSingleModel): alpha tested surfaces cast shadow maps even with noShadows
+// while r_forceShadowMapsOnAlphaTestedSurfaces is on, so the rays must see them too
+static bool R_RTMaterialCastsShadow( const idMaterial* material )
+{
+	return material->SurfaceCastsShadow() || ( material->Coverage() == MC_PERFORATED && r_forceShadowMapsOnAlphaTestedSurfaces.GetBool() );
+}
 
 // an alpha tested material whose alpha test the hit tables can repeat: every enabled alpha tested
 // stage a plain explicitly mapped image, with registers that do not change (see GetMaterialIndex)
@@ -64,7 +75,7 @@ static bool R_RTAlphaTestTraceable( const idMaterial* material )
 
 bool R_MaterialInRayTracingScene( const idMaterial* material, bool skinned )
 {
-	if( material == NULL || !material->SurfaceCastsShadow() )
+	if( material == NULL || !R_RTMaterialCastsShadow( material ) )
 	{
 		return false;
 	}
@@ -78,17 +89,51 @@ bool R_MaterialInRayTracingScene( const idMaterial* material, bool skinned )
 	}
 
 	// static models: opaque, and perforated surfaces such as grates when the shadow rays can alpha
-	// test them through the hit tables (non-opaque BLAS geometry). The static BLAS does not mark
-	// noselfshadow surfaces yet.
-	if( material->TestMaterialFlag( MF_NOSELFSHADOW ) )
-	{
-		return false;
-	}
+	// test them through the hit tables (non-opaque BLAS geometry). Noselfshadow surfaces are
+	// non-opaque geometry the shadow ray filters by entity (RT_GEOMETRY_NO_SELF_SHADOW, see BuildBLAS)
 	if( material->Coverage() == MC_PERFORATED )
 	{
 		return rtAlphaTestedShadows && R_RTAlphaTestTraceable( material );
 	}
 	return material->Coverage() == MC_OPAQUE;
+}
+
+// debug (r_rtShadowsListMapCasters): why a surface stays out of the ray traced scene
+const char* R_RayTracingSceneExclusion( const drawSurf_t* surf )
+{
+	const idMaterial* material = surf->material;
+	if( surf->space == NULL || material == NULL )
+	{
+		return "no entity or material";
+	}
+	if( !R_RTMaterialCastsShadow( material ) )
+	{
+		return "casts no shadow";
+	}
+	if( surf->jointCache )
+	{
+		return surf->space->rtSkinnedCaster ? "skinned, material not traced" : "skinned, entity not a traced caster";
+	}
+	if( material->Coverage() == MC_PERFORATED )
+	{
+		if( !rtAlphaTestedShadows )
+		{
+			return "perforated, alpha tested rays off";
+		}
+		if( material->ConstantRegisters() == NULL )
+		{
+			return "perforated, registers not constant";
+		}
+		if( !R_RTAlphaTestTraceable( material ) )
+		{
+			return "perforated, alpha stage not traceable";
+		}
+	}
+	else if( material->Coverage() != MC_OPAQUE )
+	{
+		return "not opaque";
+	}
+	return surf->space->rtShadowModel == NULL ? "entity has no traced model" : "in the scene";
 }
 
 bool R_SurfaceInRayTracingScene( const drawSurf_t* surf )
@@ -900,10 +945,13 @@ void RayTracingScene::BuildBLAS( nvrhi::ICommandList* commandList, const idRende
 			const srfTriangles_t* tri = r.surf->geometry;
 			const bool perforated = r.surf->shader->Coverage() == MC_PERFORATED;
 			const bool translucent = r.surf->shader->Coverage() == MC_TRANSLUCENT;
+			// a noselfshadow caster shadows everything but its own entity: the shadow ray sees it as a
+			// candidate and compares instance ids (the other rays take it as solid)
+			const bool noSelfShadow = shadowPass && tables && r.surf->shader->TestMaterialFlag( MF_NOSELFSHADOW ) && r_rtShadowsNoSelfShadow.GetBool();
 
 			nvrhi::rt::GeometryDesc geometry;
 			geometry.geometryType = nvrhi::rt::GeometryType::Triangles;
-			geometry.flags = ( perforated || translucent ) ? nvrhi::rt::GeometryFlags::None : nvrhi::rt::GeometryFlags::Opaque;
+			geometry.flags = ( perforated || translucent || noSelfShadow ) ? nvrhi::rt::GeometryFlags::None : nvrhi::rt::GeometryFlags::Opaque;
 			auto& triangles = geometry.geometryData.triangles;
 			triangles.vertexBuffer = entry.vertexBuffer;
 			triangles.vertexOffset = r.vertexOffset;
@@ -925,7 +973,7 @@ void RayTracingScene::BuildBLAS( nvrhi::ICommandList* commandList, const idRende
 				g.indexBuffer = indexSlot;
 				g.indexOffset = uint32_t( r.indexOffset );
 				g.material = GetMaterialIndex( r.surf->shader );
-				g.flags = ( perforated ? RT_GEOMETRY_ALPHA_TESTED : 0 ) | ( translucent ? RT_GEOMETRY_TRANSLUCENT : 0 );
+				g.flags = ( perforated ? RT_GEOMETRY_ALPHA_TESTED : 0 ) | ( translucent ? RT_GEOMETRY_TRANSLUCENT : 0 ) | ( noSelfShadow ? RT_GEOMETRY_NO_SELF_SHADOW : 0 );
 				geometries.push_back( g );
 			}
 		}
@@ -1488,12 +1536,15 @@ bool RayTracingScene::Update( nvrhi::ICommandList* commandList, const viewDef_t*
 	reflections = reflections && tables;
 	reflectionScene = reflections;
 
-	// alpha tested casters switched on or off: every static BLAS is built again with or without them
+	// alpha tested casters switched on or off, or the rules for noShadows and noselfshadow surfaces
+	// changed: every static BLAS is built again
 	const bool alphaTested = tables && r_rtShadowsAlphaTested.GetBool();
-	if( alphaTested != rtAlphaTestedShadows )
+	const int staticRules = ( alphaTested ? 1 : 0 ) | ( r_forceShadowMapsOnAlphaTestedSurfaces.GetBool() ? 2 : 0 ) | ( r_rtShadowsNoSelfShadow.GetBool() ? 4 : 0 );
+	if( staticRules != rtStaticRules )
 	{
 		Clear();
 		rtAlphaTestedShadows = alphaTested;
+		rtStaticRules = staticRules;
 	}
 
 	instances.clear();

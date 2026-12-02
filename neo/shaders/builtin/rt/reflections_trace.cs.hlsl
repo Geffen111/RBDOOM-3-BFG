@@ -179,8 +179,10 @@ void main( uint3 threadId : SV_DispatchThreadID )
 	float roughness = normalRoughness.w;
 	float depth = t_Depth[ pixel ];
 
-	// sky, unlit and translucent pixels have no normal; matte ones no lobe worth a ray
-	if( depth >= 1.0 || dot( normalRoughness.xyz, normalRoughness.xyz ) < 0.25 || roughness > g_Reflect.viewOrigin.w ||
+	// sky, unlit and translucent pixels have no normal; matte ones no lobe worth a ray. The view weapon
+	// and other depth hacked surfaces store a quarter of their window z, so they would reconstruct to a
+	// point just in front of the eye: they keep the probe's reflection (ambient_lighting_IBL)
+	if( depth >= 1.0 || depth < 0.5 || dot( normalRoughness.xyz, normalRoughness.xyz ) < 0.25 || roughness > g_Reflect.viewOrigin.w ||
 			dot( specularAlbedo, photoLuma ) < 0.005 )
 	{
 		Store( pixel, 0.0, 0.0, 0.0, HIT_NONE, 0.0 );

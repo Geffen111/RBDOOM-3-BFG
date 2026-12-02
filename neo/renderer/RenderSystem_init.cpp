@@ -313,12 +313,14 @@ idCVar r_showMotionVectors( "r_showMotionVectors", "0", CVAR_RENDERER | CVAR_BOO
 idCVar r_showMotionVectorsScale( "r_showMotionVectorsScale", "16", CVAR_RENDERER | CVAR_FLOAT | CVAR_NEW, "motion in pixels that r_showMotionVectors draws at full brightness" );
 
 idCVar r_useDLSS( "r_useDLSS", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "use NVIDIA DLSS instead of the TAA resolve; needs TAA (r_antiAliasing 2), DX12 and a build with USE_NGX" );
-idCVar r_rtShadows( "r_rtShadows", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "ray traced shadows for static and rigid moving geometry (DX12, DXR 1.1 GPU); CPU deformed and noselfshadow static casters stay in the shadow maps. Needs r_useShadowAtlas 1" );
+idCVar r_rtShadows( "r_rtShadows", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "ray traced shadows for static, rigid moving and skinned geometry (DX12, DXR 1.1 GPU); CPU deformed casters stay in the shadow maps. Needs r_useShadowAtlas 1" );
 idCVar r_rtShadowsAlphaTested( "r_rtShadowsAlphaTested", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "ray trace alpha tested static casters (grates, fences, foliage) too, tested against their texture; 0 leaves them in the shadow maps" );
 idCVar r_rtShadowsSkinned( "r_rtShadowsSkinned", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NEW, "ray trace the shadows of GPU skinned meshes (monsters, characters) too; 0 leaves them in the shadow maps" );
 idCVar r_rtDebugChurn( "r_rtDebugChurn", "0", CVAR_RENDERER | CVAR_INTEGER, "stress test: every N frames drop every cached ray tracing BLAS and build it again; negative frees them at once, as before the in-flight release fix (expect GPU faults)" );
 idCVar r_rtShadowsSkinnedCache( "r_rtShadowsSkinnedCache", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "keep a ray traced skinned mesh's BLAS while its joints do not change (corpses, idle characters) instead of skinning and refitting it every frame" );
-idCVar r_rtShadowsNoSelfShadow( "r_rtShadowsNoSelfShadow", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "debug: honour noselfshadow on ray traced skinned meshes (non-opaque instances the shadow ray filters by entity)" );
+idCVar r_rtShadowsNoSelfShadow( "r_rtShadowsNoSelfShadow", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "debug: honour noselfshadow on ray traced casters (non-opaque geometry the shadow ray filters by entity); 0 lets them shadow their own entity, as the shadow maps do" );
+idCVar r_rtShadowsSkipShadowMaps( "r_rtShadowsSkipShadowMaps", "1", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "lights whose shadow casters are all in the ray traced scene get no shadow map (no atlas space, no depth pass); their shadows are traced only" );
+idCVar r_rtShadowsListMapCasters( "r_rtShadowsListMapCasters", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "debug: once, print for each light in view the first caster that keeps it in the shadow maps with ray traced shadows on" );
 idCVar r_rtShadowsSkipRays( "r_rtShadowsSkipRays", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_NEW, "debug: keep the ray traced casters out of the shadow maps but do not trace, to show what the rays contribute" );
 idCVar r_rtShadowsLightRadius( "r_rtShadowsLightRadius", "4", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NEW, "radius in game units of the sphere ray traced shadow rays aim at: 0 gives hard shadows, larger values soften them (r_rtShadowsDenoise, or DLSS Ray Reconstruction, smooths the noise)", 0.0f, 64.0f );
 // fork: wetness and clear coat (shaders/builtin/lighting/wetness.inc.hlsl)
@@ -1944,6 +1946,7 @@ static void R_RTStatus_f( const idCmdArgs& args )
 
 	common->Printf( "RT shadows status : %s\n", scene ? scene->GetStatus() : "renderer not started" );
 	common->Printf( "RT shadows in use : %s\n", R_UseRayTracedShadows() ? "yes" : "no" );
+	common->Printf( "shadow maps       : %d lights shadow mapped, %d traced only (no shadow map)\n", backEnd.shadowMappedLights, backEnd.rtOnlyShadowLights );
 	if( scene )
 	{
 		common->Printf( "last view         : %d instances (%d skinned), %d static BLAS (%zu triangles) cached\n", scene->GetNumInstances(), scene->GetNumSkinned(), scene->GetNumBLAS(), scene->GetBLASTriangles() );

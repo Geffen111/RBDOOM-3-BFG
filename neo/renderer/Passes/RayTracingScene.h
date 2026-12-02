@@ -78,6 +78,7 @@ ByteAddressBuffer in space 2, the same slots).
 // a surface whose shadow comes from the ray traced scene rather than the shadow map
 bool R_MaterialInRayTracingScene( const idMaterial* material, bool skinned );
 bool R_SurfaceInRayTracingScene( const drawSurf_t* surf );
+const char* R_RayTracingSceneExclusion( const drawSurf_t* surf );
 
 // instance masks: shadow rays trace RT_MASK_SHADOW, reflection rays everything
 static const uint32_t RT_MASK_SHADOW = 1;
@@ -98,6 +99,7 @@ struct RTGeometryGPU
 
 static const uint32_t RT_GEOMETRY_ALPHA_TESTED = 1;
 static const uint32_t RT_GEOMETRY_TRANSLUCENT = 2;	// glass and glows: reflection rays see through it, other rays ignore it
+static const uint32_t RT_GEOMETRY_NO_SELF_SHADOW = 4;	// noselfshadow: shadow rays from its own entity pass through, other rays take it as solid
 
 // what a hit shader can do of a Doom 3 material: its first diffuse stage, its alpha test, and its
 // first unlit additive or opaque ambient stage as emission. Matches rt_tables.inc.hlsl.

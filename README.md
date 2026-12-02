@@ -1,30 +1,48 @@
 # RBDOOM-3-BFG: DLSS and ray tracing fork
 
-This is an independent fork of [RBDOOM-3-BFG](https://github.com/RobertBeckebans/RBDOOM-3-BFG) by Robert Beckebans and contributors, maintained by Geffen111. It works toward native NVIDIA DLSS (DLAA first, then super resolution) and ray-traced effects through NVRHI, without injection tools such as ReShade.
+This is an independent fork of [RBDOOM-3-BFG](https://github.com/RobertBeckebans/RBDOOM-3-BFG) by Robert Beckebans and contributors, maintained by Geffen111. It adds native NVIDIA DLSS, Reflex and Frame Generation, ray-traced shadows, reflections, ambient occlusion and bounced light, and a set of other rendering features, through NVRHI and without injection tools such as ReShade.
 
 It is not affiliated with or endorsed by id Software, ZeniMax Media, Bethesda, NVIDIA or the upstream RBDOOM-3-BFG project. Questions and bugs about this fork belong here, not upstream.
 
 The upstream readme follows unchanged after this section.
 
+## Scope and testing
+
+This fork is a personal project. It is built and tested on one machine: Windows 11, an RTX 5090, and DX12 (`r_graphicsAPI dx12`). It is public so others can use it or build on it, but nobody else has tested it, and it has never been built on Linux or macOS.
+
+**Vulkan.** Everything ray traced, DLSS, Ray Reconstruction, Reflex, Frame Generation and HDR output is DX12 only. On Vulkan those settings do nothing, and the game falls back to shadow maps, SSAO, the baked light grid and TAA. The raster features compile for Vulkan too, but only the older ones were checked there (the "Vulkan" column below). Parallax occlusion mapping and the newer ones (detail normals, wetness, clear coat, contact shadows, area lights, glass refraction, fog volumes, decal detail) have never been run on Vulkan. Testing Vulkan is not planned here, because the maintainer doesn't play on it. If you run the fork on Vulkan, reports and pull requests are welcome.
+
 ## Status
 
-| Feature | State |
-|---|---|
-| Per-object motion vectors | Done. Tested on DX12 and Vulkan. |
-| DLAA through NVIDIA NGX | Working on DX12, in builds made with your own DLSS SDK. Vulkan not yet. |
-| DLSS super resolution | Working on DX12 (Quality, Balanced, Performance, Ultra Performance). Vulkan not yet. |
-| DLSS Ray Reconstruction | Working on DX12 in every DLSS mode, denoising soft ray-traced shadows. Vulkan not yet. |
-| Ray-traced shadows | Working on DX12 for the world, movers, skinned characters and alpha-tested surfaces such as grates. |
-| Volumetric lighting and fog | Working on DX12 and Vulkan. |
-| Soft particles, translucent fog, ambient dust | Working on DX12 and Vulkan. |
-| Particle lighting | Working on DX12 and Vulkan: smoke and steam take on the colour of the light round them. |
-| Persistent corpses | Working. Ragdolled demons can stay instead of burning away, up to a cap. |
-| Crouch options | Toggle crouch and gamepad B-button crouch, in Controls. |
-| Parallax occlusion mapping | Working on DX12, with height maps derived from normal maps. Vulkan compiled but not yet tested. |
-| Specular anti-aliasing | Working on DX12 and Vulkan, on by default: highlights on fine bumps shimmer less. |
-| Ray-traced light grid (GI) | First version on DX12: the baked light grid's probes are refreshed by rays at run time, so bounced light follows lights, doors and glowing screens that change. |
-| Settings menu | DLSS, Ray Reconstruction, ray-traced shadows, shadow softness, ray-traced reflections, ray-traced ambient occlusion, ray-traced GI, HDR output, volumetric fog, ambient dust, soft particles, particle lighting, parallax mapping and specular anti-aliasing are in System Options. Corpses is in Game Options. Toggle Crouch and Gamepad B Button Crouch are in Controls. |
-| Ray-traced reflections | First version on DX12: glossy surfaces reflect the level, lit by the view's lights. Best with Ray Reconstruction. |
+"Tested" means checked with screenshots, and usually timed, on the machine above. "Untested" means the code is built for that API but has never been run on it.
+
+| Feature | DX12 | Vulkan |
+|---|---|---|
+| Per-object motion vectors | Working | Tested |
+| DLSS: DLAA and super resolution (Quality to Ultra Performance), through your own DLSS SDK | Working | DX12 only |
+| DLSS Ray Reconstruction | Working | DX12 only |
+| NVIDIA Reflex and DLSS Frame Generation (2x to 6x), through your own Streamline SDK | Working | DX12 only |
+| Ray-traced shadows: world, movers, skinned characters, alpha-tested surfaces, soft shadows with a denoiser, no shadow maps for lights that don't need them | Working | DX12 only (shadow maps) |
+| Ray-traced reflections, through glass and of entities out of view | Working | DX12 only |
+| Ray-traced ambient occlusion | Working | DX12 only (SSAO) |
+| Ray-traced light grid (bounced light) | First version | DX12 only (baked grid) |
+| HDR output (scRGB, or HDR10 with Frame Generation) | Working, not judged by eye | DX12 only (SDR) |
+| Volumetric lighting and fog | Working | Tested |
+| Fog volumes from Doom 3 fog lights | Working | Untested |
+| Soft particles, translucent fog, particle lighting, ambient dust | Working | Tested |
+| Parallax occlusion mapping | Working | Untested |
+| Detail normals | Working | Untested |
+| Specular anti-aliasing | Working | Tested |
+| BC7 texture compression | Working | Tested |
+| Tone curves (AgX, PBR Neutral) and bloom | Working | Tested |
+| Wetness and clear coat | Working | Untested |
+| Contact shadows | Working | Untested |
+| Sphere area lights | Working | Untested |
+| Rough glass refraction | Working | Untested |
+| Decal surface detail (blood, scorch marks) | Working | Untested |
+| Persistent corpses, crouch options | Working (game code, either API) | |
+| Spot reports (Backspace: a screenshot with the position and settings) | Working (game code, either API) | |
+| Settings menu rows for the above (BC7, detail normals and spot reports are console only) | Working | Untested |
 
 ## Per-object motion vectors (2026-11-29)
 
@@ -61,6 +79,8 @@ From an empty `build` folder:
 
 	> cmake -G "Visual Studio 17 2022" -A x64 -DFFMPEG=ON -DBINKDEC=OFF ../neo
 	> cmake --build . --config Release --parallel
+
+That build has everything except DLSS, Ray Reconstruction, Reflex and Frame Generation, which need NVIDIA SDKs you download yourself. They are switched on with `-DUSE_NGX=ON -DNGX_SDK_PATH=...` (see [DLSS](#dlss-dlaa-and-super-resolution)) and `-DUSE_STREAMLINE=ON -DSTREAMLINE_SDK_PATH=...` (see [Reflex and Frame Generation](#nvidia-reflex-and-dlss-frame-generation)), which can be combined. The shaders are compiled with the build into `base/renderprogs2`; copy that folder along with the exe.
 
 ## DLSS: DLAA and super resolution
 
@@ -180,21 +200,30 @@ Not done yet:
 
 `r_rtShadows 1` traces a shadow ray per pixel and light, with inline ray queries (DXR 1.1) through NVRHI. It needs DX12, a GPU with DXR 1.1 support and `r_useShadowAtlas 1` (the default). It works without DLSS and needs no NVIDIA SDK.
 
-It is a hybrid. Static and rigid moving geometry (the world, doors, lifts, props), alpha-tested static surfaces such as grates and catwalks, and GPU-skinned characters go into the ray tracing acceleration structures and are left out of the shadow maps. Static `noselfshadow` surfaces, alpha-tested materials whose test the shadow rays cannot repeat (animated, cinematic or generated textures), CPU-deformed models and entities with per-view shadow suppression still cast into the shadow map atlas, and the interaction shader multiplies the two shadows.
+It is a hybrid. Static and rigid moving geometry (the world, doors, lifts, props), alpha-tested static surfaces such as grates and catwalks, and GPU-skinned characters go into the ray tracing acceleration structures and are left out of the shadow maps. Alpha-tested materials whose test the shadow rays cannot repeat (animated, cinematic or generated textures, and blinking light decals), CPU-deformed models and entities with per-view shadow suppression still cast into the shadow map atlas, and the interaction shader multiplies the two shadows.
 
-Alpha-tested surfaces are non-opaque in the acceleration structure. When a shadow ray meets one, it looks the triangle up in the same tables the reflections use (vertices, texture coordinates, material) and tests the material's alpha-test texture, so light passes through the holes. The volumetric fog's light injection does the same, so light shafts come through grates. Many Doom 3 grates are marked `noshadows` and cast no shadow at all, as in the original game.
+Alpha-tested surfaces are non-opaque in the acceleration structure. When a shadow ray meets one, it looks the triangle up in the same tables the reflections use (vertices, texture coordinates, material) and tests the material's alpha-test texture, so light passes through the holes. The volumetric fog's light injection does the same, so light shafts come through grates. Many Doom 3 grates are marked `noshadows`, but RBDOOM-3-BFG makes alpha-tested surfaces cast shadow maps anyway (`r_forceShadowMapsOnAlphaTestedSurfaces 1`, its default). The rays follow the same rule, so the two agree.
 
-Skinned characters are skinned a second time each frame by a compute shader (`rt_skinning.cs.hlsl`, the same maths as the vertex shaders), and each character gets one acceleration structure that is refitted every frame. Doom 3's character materials are alpha-tested and `noselfshadow`. The alpha test only trims edges, so characters are traced as opaque. `noselfshadow` is honoured per entity: those instances are non-opaque, and the shadow ray ignores them when it lights their own entity.
+`noselfshadow` surfaces shadow everything except their own entity. Characters and static props both use them. Such surfaces are non-opaque too, and the shadow ray ignores them when it lights their own entity. Skinned characters are skinned a second time each frame by a compute shader (`rt_skinning.cs.hlsl`, the same maths as the vertex shaders), and each character gets one acceleration structure that is refitted every frame. Doom 3's character materials are alpha-tested and `noselfshadow`. The alpha test only trims edges, so characters are traced as opaque.
+
+**Lights with no shadow map.** A light whose shadow casters are all in the ray-traced scene gets no shadow map at all: no space in the atlas and no depth pass. Its shadows come only from the rays (`r_rtShadowsSkipShadowMaps`, on by default). `rtStatus` prints how many lights in the last view were shadow mapped and how many were traced only. `r_rtShadowsListMapCasters 1` prints, once, the first caster that keeps each light in view in the shadow maps, and why.
+
+**Soft shadow denoiser.** With a light size above 0 (`r_rtShadowsLightRadius`, 4 by default), each pixel traces one ray to a random point on a sphere round the light, which is noisy. Without Ray Reconstruction, a denoiser that runs on any GPU with ray queries cleans it up (`Passes/ShadowDenoisePass.cpp`, `builtin/rt/shadow_temporal` and `shadow_atrous`). Each light's visibility goes into a mask first. The mask is blended with its reprojected history, clamped to the new samples' spread so moving shadows don't trail, and filtered by a few à-trous passes. The interaction then reads the filtered mask. Under Ray Reconstruction it is off by default, because Ray Reconstruction denoises the whole image itself.
 
 | Cvar or command | Default | Purpose |
 |---|---|---|
 | `r_rtShadows` | `0` | Turn ray-traced shadows on |
 | `r_rtShadowsSkinned` | `1` | Also ray trace skinned characters; 0 leaves them in the shadow maps |
 | `r_rtShadowsAlphaTested` | `1` | Also ray trace alpha-tested static surfaces (grates, fences), tested against their texture; 0 leaves them in the shadow maps |
-| `r_rtShadowsLightRadius` | `0` | Light size in game units. 0 gives hard shadows; larger values soften them with one noisy ray per pixel, which TAA or DLSS smooths and DLSS Ray Reconstruction denoises |
+| `r_rtShadowsNoSelfShadow` | `1` | Honour `noselfshadow`; 0 lets those surfaces shadow their own entity, as the shadow maps do |
+| `r_rtShadowsSkipShadowMaps` | `1` | No shadow map for lights whose casters are all ray traced |
+| `r_rtShadowsListMapCasters` | `0` | Debugging: print once why each light in view still needs a shadow map |
+| `r_rtShadowsLightRadius` | `4` | Light size in game units. 0 gives hard shadows; larger values soften them with one noisy ray per pixel, which the denoiser or Ray Reconstruction smooths |
+| `r_rtShadowsDenoise` | `1` | The soft shadow denoiser; `r_rtShadowsDenoiseWithRR` runs it under Ray Reconstruction too |
+| `r_rtShadowsDenoiseHistory`, `r_rtShadowsDenoiseClamp`, `r_rtShadowsDenoisePasses`, `r_rtShadowsDenoiseSlots` | `0.1`, `1.5`, `3`, `12` | Weight of each new frame, history clamp in standard deviations, à-trous passes, and how many lights keep a history (the rest get the blur alone) |
 | `r_rtShadowsSkipRays` | `0` | Debugging: keep the ray-traced casters out of the shadow maps but do not trace, to show what the rays contribute |
 | `r_rtShadowsSkinnedCache` | `1` | Keep a skinned character's acceleration structure while its joints do not change (corpses at rest, idle characters) instead of skinning and refitting it every frame |
-| `rtStatus` | | Prints availability and the size of the last view's scene, including how many skinned structures were kept, refitted or built |
+| `rtStatus` | | Prints availability and the size of the last view's scene, including how many skinned structures were kept, refitted or built and how many lights were shadow mapped |
 
 How it works: each static model gets one bottom-level acceleration structure, built the first time a view needs it and kept until the level changes. Every view rebuilds the top-level structure from its shadow-casting entities, so movers follow their entity. The ray-traced shaders (`interactionRT.*.hlsl`, which include the normal shadow map shader) are compiled for shader model 6.5 by a separate `ShadersRT` target; every other shader stays at shader model 6.0.
 
@@ -204,7 +233,9 @@ With a zombie in view and game time frozen (4K, TAA, two runs of 230 frames each
 
 Alpha-tested surfaces were tested on the catwalks of erebus5 with a light spawned above one. With rays skipped and the grates out of the shadow maps, the pool under the catwalk is lit through it; with rays on, the slats' shadows are back and match the shadow-mapped image. On alphalabs1 the images with and without them differ only in fine edge detail. Cost at 3840x2160 with DLSS Quality and Ray Reconstruction, soft shadows and fog: 4.46 ms either way (two runs of 230 frames each).
 
-Not done yet: removing the shadow map atlas entirely for lights whose casters are all ray traced, a soft shadow denoiser for builds without DLSS Ray Reconstruction, and Vulkan.
+Lights without a shadow map were tested at three views of alphalabs1, with game time frozen and DLSS Quality, Ray Reconstruction, ray-traced reflections, ambient occlusion and GI, fog and contact shadows on. At first no light qualified. Grates marked `noshadows` and `noselfshadow` props were drawn into the shadow maps but left out of the rays, so every light still needed a map. With those traced, 11 of 16 lights in the first view, 4 of 14 in the second and 1 of 5 in the third need no shadow map. The rest are kept in by a desk model with no traced model and by blinking light decals. Images with and without the skip differ by 0.4 to 0.6 on a 0-255 scale, with no pixel over 24, which is run-to-run noise. At 3840x2160 with the same settings (two runs of 590 frames each), the first view's GPU time fell from 5.70 to 5.62 ms.
+
+Not done yet: Vulkan.
 
 This work also fixed an engine bug: the binding set cache compared each request with the descriptor NVRHI stored. NVRHI stores the unwrapped acceleration structure pointer, so a set holding one never matched, and a new descriptor set was created on every draw until D3D12 reported "Failed to grow a descriptor heap!". The cache now keeps the descriptor it was asked for.
 
@@ -223,7 +254,13 @@ What the rays see:
 
 Hit shading needs the surface's texture coordinates and material at any hit, so the ray-traced scene now keeps one geometry per surface, with a geometry table, a material table (first diffuse stage, alpha test, first additive or unlit stage as emission) and a bindless descriptor table of the textures and buffers they use (`RayTracingScene`, `builtin/rt/rt_tables.inc.hlsl`).
 
-Not reflected yet: translucent surfaces (glass, particles, decals), entities outside the view other than the world, and characters that cast no shadow into a view light. Vulkan is not supported.
+**Glass.** Translucent surfaces (glass, glowing panels) are non-opaque geometry that reflection rays pass through. The trace folds the two nearest such layers over what lies behind them, as their filter, blend and additive stages would draw them. Glass with an environment stage also adds the radiance probe's sheen, weighted by its mask. Other rays (shadows, ambient occlusion, GI) ignore glass. `rtListTranslucent [count] [filter] [all]` lists the translucent surfaces near the view (`all` adds decals).
+
+**Entities out of view.** Static entities in areas connected to the view, within `r_rtReflectionsEntityDistance`, go into the scene as reflection-only instances, so a reflection can show a prop behind the camera. Entities with a per-frame render callback (smoke trails, breakable glass) are left out, because the game thread rebuilds their models while the renderer reads them.
+
+**The view weapon** keeps the probe's reflection. It is drawn with its depth compressed (a quarter of its window depth), so a position rebuilt from that depth lands just in front of the eye. Rays from there reflected the wrong part of the room, which can show as bright specks along the gun's edges.
+
+Not reflected yet: particles and decals, and characters that cast no shadow into a view light. Vulkan is not supported.
 
 | Cvar | Default | Purpose |
 |------|---------|---------|
@@ -238,6 +275,9 @@ Not reflected yet: translucent surfaces (glass, particles, decals), entities out
 | `r_rtReflectionsExtraLights` | `8` | How many lights that light nothing in view also light the reflection hits, nearest first; 0 = only the view's lights |
 | `r_rtReflectionsLightDistance` | `1024` | How far from the view such lights may be, in game units |
 | `r_rtReflectionsRRHitDistance` | `1` | Give Ray Reconstruction the rays' hit distance |
+| `r_rtReflectionsGlass` | `1` | Rays pass through glass and glows, which tint and add to what they reflect |
+| `r_rtReflectionsEntityDistance` | `1536` | How far from the view static entities out of view are still in the scene for reflections and ambient occlusion, in game units; 0 = only the view's entities |
+| `r_rtReflectionsMaxExtraEntities` | `512` | The most entities out of view the scene takes, nearest first |
 | `r_rtReflectionsDebug` | `0` | 1 what the rays hit, 2 the reflected light, 3 what is added, 4 hit distance and screen reuse, 5 normals facing the eye. Under Ray Reconstruction these views come out with the scene's own texture detail, because Ray Reconstruction rebuilds detail from its albedo guide; use them with DLSS off. |
 
 Tested on alphalabs1 on the RTX 5090. Cost at 3840x2160 with DLSS Quality and Ray Reconstruction, ray-traced shadows and fog on: +0.45 ms (4.58 to 5.03 ms, two runs of 230 frames each). The corridor's metal walls are fairly rough, so there the reflections are soft and subtle. Smoother floors and panels elsewhere should show them more, but they have not been looked at yet.
@@ -319,6 +359,8 @@ How it works:
 
 The startup log prints a line such as "HDR output : on, scRGB (display in HDR mode, reports 1499 nits peak)".
 
+With Frame Generation loaded (below), the swap chain is HDR10 instead (PQ, BT.2020), because DLSS Frame Generation does not take scRGB; the log line then says "HDR10". The final copy encodes PQ, and nothing else changes.
+
 The display the window is on is looked up before the swap chain exists, so an HDR swap chain is created FP16 from the start. A swap chain created 8-bit and switched to FP16 afterwards makes Windows treat the game as SDR and offer Auto HDR. If the lookup fails, the game falls back to switching, and the log line then ends "(switched after creation)".
 
 Tested on alphalabs1 on the RTX 5090 with a 1499-nit display:
@@ -346,7 +388,16 @@ How it works: a froxel volume covers the view, with one column per 16x16 pixel t
 
 Tested on alphalabs1 on the RTX 5090. With fog shadows off, the cyan light under the floor grates leaks up into the corridor air; with shadow maps or ray tracing it stays below and around the grates. A camera turn shows no smearing from the temporal blend. Cost at 3840x2160 with `com_speeds`: +0.16 ms with shadow maps (2.02 to 2.18 ms), +0.18 ms with ray-traced shadows, +0.11 ms at DLSS Quality, +0.25 ms with 8 pixel tiles.
 
-Translucent surfaces are fogged at their own depth (next section). Not done yet: post-process surfaces (glass distortion, heat haze) are not fogged, and there is no per-map or per-area density.
+Translucent surfaces are fogged at their own depth (next section). Not done yet: post-process surfaces (glass distortion, heat haze) are not fogged.
+
+**Fog volumes.** Doom 3 fogs rooms with fog lights: boxes whose own pass darkens what is inside them, but which nothing lights. With `r_volumetricFogVolumes` above 0, up to 8 fog lights in view also add density to the volumetric fog inside their boxes, in the fog's colour, scaled from its fog distance, so the lamps in a fogged room light its fog. Maps with fog lights include recycling2, enpro, caverns1, hell1, site3, delta1 and hellhole. The added fog only scatters light: the fog light's own pass still dims the scene, unless `r_volumetricFogVolumesDim` moves part of that into the volume. `listRenderLightDefs fog` lists the fog lights with their positions. Without fog lights the fog is computed exactly as before.
+
+| Cvar | Default | Purpose |
+|---|---|---|
+| `r_volumetricFogVolumes` | `0.15` | Scales the density fog lights add (System Options: Off, Light 0.15, Medium 0.3, Heavy 0.6); needs `r_volumetricFog 1` |
+| `r_volumetricFogVolumesDim` | `0` | Share of that density that also dims the scene behind it |
+
+Tested at recycling2's player start, by mean image brightness: 25.8 with no volumetric fog, 57.0 with it, 66.6 with fog volumes at 0.15 (84 at 0.5; 2 turns the screen white). On delta1, whose fog layers are small, under 0.5% of pixels change. Light shafts through the slats of a lit grate were not visible on erebus5. The fog's cells (about 6 units across at mid distance, blended over frames) are too coarse to hold them.
 
 ## Soft particles, translucent fog, particle lighting and ambient dust
 
@@ -525,7 +576,108 @@ Measured on 16 of the HD mod's diffuse maps against their sources (RMS error, 8-
 
 Cost at 3840x2160 with DLSS Quality, Ray Reconstruction, ray-traced shadows and reflections and fog: bloom 0.09 ms, AgX and Neutral not measurable. With both off, the image matches the build before them.
 
-## NVIDIA DLSS is not included
+## Wetness and clear coat
+
+"Wetness" and "Clear Coat" in System Options. Both are off by default and are pure shader work, applied the same way in the light interactions, the ambient/IBL pass and the Ray Reconstruction guides (`builtin/lighting/wetness.inc.hlsl`).
+
+- **`r_wetness`** (Dry, Damp, Wet, Soaked = 0, 0.35, 0.7, 1): porous surfaces darken, everything gets glossier and a thin water film adds a sharp highlight. Surfaces facing up (floors) get the most. `r_wetnessPuddles` covers part of the floors with standing water in a pattern `r_wetnessPuddleSize` units across.
+- **`r_clearCoat`** (0 or 1): a clear lacquer coat, a second sharp highlight on glossy non-metal surfaces.
+
+| Cvar | Default | Purpose |
+|---|---|---|
+| `r_wetness` | `0` | How wet surfaces look; 0 = dry |
+| `r_wetnessPuddles` | `0.5` | How much of the floors standing water covers while `r_wetness` is on |
+| `r_wetnessPuddleSize` | `96` | Size of the puddle pattern in game units |
+| `r_clearCoat` | `0` | Clear coat strength |
+
+Checked with screenshots on alphalabs1 on DX12, with and without ray-traced shadows. Cost not measured.
+
+## Contact shadows
+
+"Contact Shadows" in System Options (Off, Short, Medium, Long = `r_contactShadows` 0, 4, 8, 16). Shadow maps are biased away from their casters, and shadow rays start a game unit above the surface, so small things (cables, debris, feet, the gap under a prop) can float with no shadow under them. For every shadowing light, each pixel takes a few steps towards the light through the depth buffer. A step that lands behind a surface no thicker than `r_contactShadowsThickness` puts the pixel in shadow. It works with shadow maps and ray-traced shadows alike. The view weapon is skipped, because its depth is compressed.
+
+| Cvar | Default | Purpose |
+|---|---|---|
+| `r_contactShadows` | `0` | How far the march looks, in game units; 0 = off |
+| `r_contactShadowsThickness` | `6` | How thick the depth buffer's surfaces are taken to be, in game units |
+| `r_contactShadowsSteps` | `12` | Steps of the march |
+
+Checked with screenshots on alphalabs1 on DX12, with shadow maps and with ray-traced shadows. Because it reads the depth buffer, it only sees casters that are on screen.
+
+## Sphere area lights
+
+"Light Size" in System Options (Point, or Match Shadows). Doom 3's lights are points, so on a glossy surface a lamp shows as a pinpoint highlight however big the fixture is. With `r_areaLightRadius` the specular highlight comes from a sphere of that radius instead, using the representative-point method (the point on the sphere nearest the reflection ray). Highlights then spread to the size of the light, as the soft shadows do. Diffuse light is unchanged.
+
+| Cvar | Default | Purpose |
+|---|---|---|
+| `r_areaLightRadius` | `-1` | Sphere radius in game units; -1 = the soft shadow radius (`r_rtShadowsLightRadius`), 0 = point lights |
+
+Checked with screenshots on alphalabs1 on DX12.
+
+## Rough glass refraction
+
+"Glass Refraction" in System Options, on by default. Glass materials (the `glass` surface type, drawn blended, with plain stages) now refract. When the first such glass surface is drawn, the scene behind it is copied into a mipmapped image. The glass then draws that copy again, shifted by its normal map and blurred by its roughness. Grime in the glass's mask texture makes it rougher. Glass that had a heat haze stage distorting the screen gets this instead. Glass with any other custom program, or screen-mapped stages, is left as it was.
+
+| Cvar | Default | Purpose |
+|---|---|---|
+| `r_glassRefraction` | `1` | Rough refraction for glass |
+| `r_glassRoughness` | `0.02` | Roughness of clean glass |
+| `r_glassGrimeRoughness` | `0.12` | Roughness the grime in the mask adds |
+| `r_glassThickness` | `0.6` | How far glass shifts what lies behind it |
+
+Checked with screenshots on DX12. Cost not measured.
+
+## Decal surface detail
+
+"Decal Detail" in System Options, on by default. Blood, scorch and impact decals are flat colour in Doom 3, so a pool of blood is as rough as the floor under it. Now decals that only blend colour (no lighting stages of their own) are drawn first into a screen-space buffer, right after the depth pass, as a height gradient and a roughness offset. The light interactions, the ambient/IBL pass and the Ray Reconstruction guides fold that into the surface's normal and roughness. Blood is raised and glossy, and scorch marks and impacts are sunk.
+
+| Cvar | Default | Purpose |
+|---|---|---|
+| `r_decalDetail` | `1` | Decals add relief and wetness |
+| `r_decalDetailHeight` | `1.0` | Depth of the relief in game units (blood is raised half as much) |
+| `r_decalDetailBloodRoughness` | `-0.45` | Roughness change under blood (negative = glossier) |
+| `r_decalDetailDebug` | `0` | Print once which decal stages the buffer draws |
+
+Tested on alphalabs1 on blood streaks on a door frame: the difference follows the streaks as raised, glossy relief, also with ray-traced reflections and ambient occlusion. In views without such decals, the image differs from the build before it by at most 1 on a 0-255 scale. Not covered: decals on characters, and bullet holes that already have bump stages.
+
+## NVIDIA Reflex and DLSS Frame Generation
+
+"NVIDIA Reflex" and "Frame Generation" in System Options. DX12 only, in builds made with your own Streamline SDK:
+
+	> cmake -G "Visual Studio 17 2022" -A x64 -DFFMPEG=ON -DBINKDEC=OFF -DUSE_STREAMLINE=ON -DSTREAMLINE_SDK_PATH=C:/path/to/streamline/sdk ../neo
+
+Download the SDK from [github.com/NVIDIA-RTX/Streamline/releases](https://github.com/NVIDIA-RTX/Streamline/releases) and unpack it outside this repository. Only `sys/win32/win_streamline.cpp` and `win_streamline_security.cpp` read its headers, and nothing links against it. The build copies Streamline's DLLs (`sl.interposer`, `sl.common`, `sl.reflex`, `sl.pcl`, `sl.dlss_g`, `nvngx_dlssg`) next to the exe. Copy them with it. Tested with Streamline 2.14.16.
+
+Streamline is loaded at startup only when `r_reflex` or `r_frameGen` asks for it. It is loaded from the exe's folder after its NVIDIA signature has been checked. With both off, the build runs exactly as one without Streamline.
+
+- **Reflex** (`r_reflex 1`, or `2` for on + boost): at the start of each game frame, Reflex holds the game back until the GPU is nearly ready for it. Input is then sampled later, and fewer frames wait in the queue. PC latency markers go round the simulation, render and present.
+- **Frame Generation** (`r_frameGen` 2 to 6 frames shown per rendered frame, up to what the GPU supports: RTX 40 series for 2x, RTX 50 for more). It needs TAA or DLSS, and turns Reflex on. It gets the render-size depth and motion vectors, the unjittered camera, and a copy of the frame before the HUD is drawn, so the HUD isn't smeared. It switches off on frames with no game view (menus, loading). With it loaded, HDR output uses HDR10 (see [HDR output](#hdr-output)).
+
+Switching either from off to on takes effect at the next start; the menu offers it.
+
+| Cvar or command | Default | Purpose |
+|---|---|---|
+| `r_reflex` | `0` | 0 = off, 1 = on, 2 = on + boost |
+| `r_reflexFrameLimit` | `0` | Frame rate cap in rendered frames per second, paced by the driver; 0 = none |
+| `r_frameGen` | `0` | 0 = off, 2 to 6 = frames shown per rendered frame |
+| `r_slLog` | `0` | Streamline's messages in the console: 0 warnings and errors, 1 info, 2 verbose, 3 verbose plus Streamline's own console window |
+| `slStatus` | | Prints whether Streamline, Reflex and Frame Generation are loaded and in use, and why not |
+
+Tested on the RTX 5090 at 1600x900 windowed with DLSS Quality. 2x, 3x, 4x and 6x showed 2.00, 3.00, 4.00 and 6.00 frames per rendered frame, with no errors. A steady camera pan looked clean and the HUD stayed intact. HDR10 with Frame Generation and `vid_restart` worked. Reflex alone loads without the Frame Generation plugin. With both off, the image matches the build before them, apart from animated lights and screens. Not checked: Reflex's latency numbers (which need NVIDIA's measuring tools), and HDR10 brightness by eye. The screenshot command pauses Frame Generation for a few frames, as it re-renders the view. At exit, Streamline logs "NGX release feature failed", which is harmless: the DLSS pass has already shut NGX down.
+
+## Spot reports
+
+Press Backspace in game (`com_spotReportKey`; empty for none) and the game writes two files to `base\screenshots` in the game folder (the mod's folder when `fs_game` is set): `spot-<map>-<date>-<time>.png`, a screenshot, and a `.txt` beside it holding:
+
+- the map;
+- the view and player position, with a `setviewpos x y z yaw pitch` line that puts you back on the spot;
+- the window size;
+- every renderer cvar, with changed ones marked and their defaults;
+- every other changed cvar.
+
+It is meant for reporting rendering problems: send both files. The console command is `spotReport`. ReShade effects and generated frames are not in the screenshot, which the text file notes. `setviewpos` now also takes the pitch.
+
+## NVIDIA DLSS and Streamline are not included
 
 This repository contains no NVIDIA DLSS SDK headers, libraries or DLLs, and it never will. The NVIDIA RTX SDKs license forbids using the SDK in a way that makes it subject to an open source license, and this project is GPL-3.0.
 
@@ -534,6 +686,8 @@ DLSS is an optional build setting (`USE_NGX`), off by default. Only `neo/rendere
 **Keep DLSS builds to yourself.** A `USE_NGX` build links NVIDIA's proprietary NGX library into the executable. GPL-3.0 does not allow distributing a binary that combines GPL code with a proprietary library unless every copyright holder grants an exception, and none has. Building it for your own use is fine. Do not share or publish DLSS-enabled executables. This is a reading of the two licenses, not legal advice.
 
 NVIDIA's license asks builds that include SDK source code to say so with this notice: "This software contains source code provided by NVIDIA Corporation." NVIDIA and DLSS are trademarks of NVIDIA Corporation.
+
+**Streamline (Reflex and Frame Generation)** is the same in practice. The Streamline SDK's own code is MIT licensed, but none of it is in this repository either. It is an optional build setting (`USE_STREAMLINE`, off by default), read only from `STREAMLINE_SDK_PATH`. A `USE_STREAMLINE` build links nothing of NVIDIA's, and loads Streamline's DLLs at run time only when asked. Those DLLs, and the Frame Generation plugin `nvngx_dlssg.dll` above all, are NVIDIA's binaries under NVIDIA's terms. Don't commit them, and treat builds that ship with them like DLSS builds: for your own use.
 
 ## Acknowledgements
 

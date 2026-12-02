@@ -374,6 +374,7 @@ struct viewLight_t
 	idVec3					lightCenter;				// offset the lighting direction for shading and
 	int						shadowLOD;					// level of detail for shadowmap selection
 	float					shadowFadeOut;				// blending from last shadow LOD to invisible
+	bool					rtOnlyShadows;				// fork: every caster is in the ray traced scene, so no shadow map was drawn
 	idRenderMatrix			shadowV[6];					// shadow depth view matrix for lighting pass
 	idRenderMatrix			shadowP[6];					// shadow depth projection matrix for lighting pass
 	idVec2i					imageSize;
@@ -1360,6 +1361,8 @@ extern idCVar r_contactShadowsSteps;
 extern idCVar r_rtShadowsDenoise;
 extern idCVar r_rtShadowsDenoiseWithRR;
 extern idCVar r_rtShadowsSkipRays;
+extern idCVar r_rtShadowsSkipShadowMaps;
+extern idCVar r_rtShadowsListMapCasters;
 extern idCVar r_rtShadowsSkinned;
 extern idCVar r_rtShadowsAlphaTested;
 extern idCVar r_rtShadowsNoSelfShadow;

@@ -164,15 +164,12 @@ float RayTracedShadow( float3 worldPosition, float3 lightPosition, float lightRa
 	{
 		// non-opaque candidates: alpha tested geometry, which shadows where its texture is solid, and
 		// noselfshadow casters, which shadow everything except their own entity
+		// (skinned noselfshadow geometry carries no flag: every non-alpha tested candidate is filtered)
 		RTGeometry candidate = t_Geometries[ query.CandidateInstanceContributionToHitGroupIndex() + query.CandidateGeometryIndex() ];
-		if( candidate.flags & RT_GEOMETRY_ALPHA_TESTED )
-		{
-			if( RTAlphaTest( candidate, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics() ) )
-			{
-				query.CommitNonOpaqueTriangleHit();
-			}
-		}
-		else if( query.CandidateInstanceID() != receiverEntity )
+		const bool alphaTested = ( candidate.flags & RT_GEOMETRY_ALPHA_TESTED ) != 0;
+		const bool selfFiltered = !alphaTested || ( candidate.flags & RT_GEOMETRY_NO_SELF_SHADOW ) != 0;
+		if( ( !alphaTested || RTAlphaTest( candidate, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics() ) ) &&
+				( !selfFiltered || query.CandidateInstanceID() != receiverEntity ) )
 		{
 			query.CommitNonOpaqueTriangleHit();
 		}
@@ -597,6 +594,17 @@ void main( PS_IN fragment, out PS_OUT result )
 
 	float vogelPhi = BlueNoise( fragment.position.xy, 1.0 );
 	//float vogelPhi = InterleavedGradientNoiseAnim( fragment.position.xy, pc.rpJitterTexOffset.w );
+
+#if defined( USE_RAYTRACED_SHADOWS )
+	// fork: rpShadowAtlasOffsets[3].z = 1: every caster of this light is in the ray traced scene, so it
+	// has no shadow map; the rays below give its whole shadow
+	if( pc.rpShadowAtlasOffsets[3].z > 0.5 )
+	{
+		numSamples = 0.0;
+		shadow = 1.0;
+		stepSize = 1.0;
+	}
+#endif
 
 	float shadowTexelSize = pc.rpScreenCorrectionFactor.z * pc.rpJitterTexScale.x;
 	for( float si = 0.0; si < numSamples; si += 1.0 )

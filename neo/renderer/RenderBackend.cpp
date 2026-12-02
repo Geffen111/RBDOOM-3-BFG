@@ -1175,6 +1175,13 @@ idRenderBackend::DrawSingleInteraction
 */
 void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFastPath, bool useIBL, bool setInteractionShader )
 {
+	// fork: the roughness below which ray traced reflections replace the probe's specular. The view
+	// weapon and other depth hacked surfaces get no reflection rays (their depth is compressed towards
+	// the eye), so they keep the probe's.
+	const viewEntity_t* space = ( din->surf != NULL ) ? din->surf->space : NULL;
+	const bool depthHacked = space != NULL && ( space->weaponDepthHack || space->modelDepthHack != 0.0f );
+	const float rtReflectionsFade = depthHacked ? 0.0f : rtReflectionsFadeRoughness;
+
 	if( !useFastPath )
 	{
 		if( din->bumpImage == NULL )
@@ -1280,7 +1287,7 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 
 		// specular cubemap blend weights; w: the roughness below which ray traced reflections replace them
 		idVec4 radianceBlends = viewDef->radianceImageBlends;
-		radianceBlends.w = rtReflectionsFadeRoughness;
+		radianceBlends.w = rtReflectionsFade;
 		renderProgManager.SetUniformValue( RENDERPARM_LOCALLIGHTORIGIN, radianceBlends.ToFloatPtr() );
 
 		if( specUsage == TD_SPECULAR_PBR_RMAO || specUsage == TD_SPECULAR_PBR_RMAOD )
@@ -1367,7 +1374,7 @@ void idRenderBackend::DrawSingleInteraction( drawInteraction_t* din, bool useFas
 
 		// specular cubemap blend weights; w: the roughness below which ray traced reflections replace them
 		idVec4 radianceBlends = viewDef->radianceImageBlends;
-		radianceBlends.w = rtReflectionsFadeRoughness;
+		radianceBlends.w = rtReflectionsFade;
 		renderProgManager.SetUniformValue( RENDERPARM_LOCALLIGHTORIGIN, radianceBlends.ToFloatPtr() );
 
 		if( specUsage == TD_SPECULAR_PBR_RMAO || specUsage == TD_SPECULAR_PBR_RMAOD )
@@ -2088,6 +2095,8 @@ void idRenderBackend::RenderInteractions( const drawSurf_t* surfList, const view
 			rtAtlasOffset1 = shadowOffsets[ 1 ];	// .z gets the lit entity's id per surface, see RenderInteractions
 			// fork: the soft shadow denoiser: 1 = write the raw ray traced shadow only, 2 = read the denoised one (t16)
 			shadowOffsets[ 2 ].z = float( shadowMaskMode );
+			// fork: 1 = the light has no shadow map, every caster is traced
+			shadowOffsets[ 3 ].z = vLight->rtOnlyShadows ? 1.0f : 0.0f;
 
 			SetVertexParms( RENDERPARM_SHADOW_ATLAS_OFFSET_0, &shadowOffsets[0][0], 6 );
 		}
@@ -3632,6 +3641,34 @@ void idRenderBackend::ShadowMapPassPerforated( const drawSurf_t** drawSurfs, int
 
 /*
 =====================
+R_LightHasShadowMapCasters
+
+fork: whether the light's shadow map would get anything with ray traced shadows on: a caster that
+ShadowMapPassFast draws into the atlas rather than leaving to the shadow rays (the same tests)
+=====================
+*/
+static bool R_LightHasShadowMapCasters( const viewLight_t* vLight )
+{
+	for( const drawSurf_t* drawSurf = vLight->globalShadows; drawSurf != NULL; drawSurf = drawSurf->nextOnLight )
+	{
+		if( drawSurf->numIndexes == 0 || drawSurf->material == NULL || drawSurf->material->Coverage() == MC_TRANSLUCENT )
+		{
+			continue;
+		}
+		if( !R_SurfaceInRayTracingScene( drawSurf ) )
+		{
+			if( r_rtShadowsListMapCasters.GetBool() )
+			{
+				common->Printf( "light %s: %s: %s\n", vLight->lightShader->GetName(), drawSurf->material->GetName(), R_RayTracingSceneExclusion( drawSurf ) );
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+=====================
 idRenderBackend::ShadowMapPassFast
 =====================
 */
@@ -3916,8 +3953,13 @@ void idRenderBackend::ShadowAtlasPass( const viewDef_t* _viewDef )
 	idList<idVec2i>	inputSizes;
 	//idStrList		inputNames;
 
-	for( const viewLight_t* vLight = viewDef->viewLights; vLight != NULL; vLight = vLight->next )
+	shadowMappedLights = 0;
+	rtOnlyShadowLights = 0;
+
+	for( viewLight_t* vLight = viewDef->viewLights; vLight != NULL; vLight = vLight->next )
 	{
+		vLight->rtOnlyShadows = false;
+
 		if( vLight->lightShader->IsFogLight() )
 		{
 			continue;
@@ -3938,6 +3980,15 @@ void idRenderBackend::ShadowAtlasPass( const viewDef_t* _viewDef )
 			// light doesn't cast shadows
 			continue;
 		}
+
+		// fork: a light whose casters the interactions all trace gets no shadow map at all
+		if( rtShadowsActive && r_rtShadowsSkipShadowMaps.GetBool() && !R_LightHasShadowMapCasters( vLight ) )
+		{
+			vLight->rtOnlyShadows = true;
+			rtOnlyShadowLights++;
+			continue;
+		}
+		shadowMappedLights++;
 
 		int	side, sideStop;
 
@@ -4079,6 +4130,18 @@ void idRenderBackend::ShadowAtlasPass( const viewDef_t* _viewDef )
 			continue;
 		}
 
+		// fork: traced only. The light still counts as placed, so its interactions bind the ray traced
+		// shadow shaders, which skip the atlas for it (rpShadowAtlasOffsets[3].z)
+		if( vLight->rtOnlyShadows )
+		{
+			vLight->imageSize.x = vLight->imageSize.y = shadowMapResolutions[ vLight->shadowLOD ];
+			for( int i = 0; i < 6; i++ )
+			{
+				vLight->imageAtlasOffset[ i ].x = vLight->imageAtlasOffset[ i ].y = 0;
+			}
+			continue;
+		}
+
 		const idMaterial* lightShader = vLight->lightShader;
 		renderLog.OpenBlock( lightShader->GetName(), colorMdGrey );
 
@@ -4145,6 +4208,12 @@ void idRenderBackend::ShadowAtlasPass( const viewDef_t* _viewDef )
 	}
 
 	//idLib::Printf( "failed tiling for %i shadow maps\n", failedNum );
+
+	if( r_rtShadowsListMapCasters.GetBool() && rtShadowsActive )
+	{
+		common->Printf( "%d lights shadow mapped, %d traced only\n", shadowMappedLights, rtOnlyShadowLights );
+		r_rtShadowsListMapCasters.SetBool( false );
+	}
 
 	// go back to main render target
 	if( previousFramebuffer != NULL )
@@ -5830,7 +5899,7 @@ void idRenderBackend::DrawVolumetricFog( const viewDef_t* _viewDef )
 
 		// shadows, set up as RenderInteractions does it, for a world space position
 		const bool hasShadow = vLight->shadowLOD > -1;
-		light.shadowMapped = shadowAtlas != nullptr && hasShadow && vLight->ImageAtlasPlaced();
+		light.shadowMapped = shadowAtlas != nullptr && hasShadow && vLight->ImageAtlasPlaced() && !vLight->rtOnlyShadows;
 		light.rayTraced = rayTracedScene != nullptr && hasShadow;
 		light.shadowBiasScale = vLight->parallel ? r_shadowMapSunDepthBiasScale.GetFloat() : r_shadowMapRegularDepthBiasScale.GetFloat();
 		light.shadowTileScale = vLight->imageSize.x * atlasScale;

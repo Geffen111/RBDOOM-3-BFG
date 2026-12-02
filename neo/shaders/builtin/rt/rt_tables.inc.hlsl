@@ -37,6 +37,7 @@ along with Doom 3 BFG Edition Source Code.  If not, see <http://www.gnu.org/lice
 
 #define RT_GEOMETRY_ALPHA_TESTED	1
 #define RT_GEOMETRY_TRANSLUCENT		2	// glass and glows: only reflection rays see them, as a layer
+#define RT_GEOMETRY_NO_SELF_SHADOW	4	// noselfshadow: shadow rays from its own entity pass through
 
 #define RT_MATERIAL_DIFFUSE_YCOCG	1
 #define RT_MATERIAL_ALPHA_TEST		2

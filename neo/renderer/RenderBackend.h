@@ -451,6 +451,9 @@ public:
 	int								rtReflectionsViewLights = 0;
 	int								rtReflectionsExtraLights = 0;
 	int								rtReflectionsLightDispatches = 0;
+	// fork: the last shadow atlas pass: lights given a shadow map, and lights whose shadows are only traced
+	int								shadowMappedLights = 0;
+	int								rtOnlyShadowLights = 0;
 private:
 	VolumetricFogPass*				volumetricFogPass;
 
