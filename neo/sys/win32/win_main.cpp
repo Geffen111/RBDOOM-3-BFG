@@ -4,6 +4,7 @@
 Doom 3 BFG Edition GPL Source Code
 Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 Copyright (C) 2012-2025 Robert Beckebans
+Copyright (C) 2026 Geffen111
 
 This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
 
@@ -638,12 +639,11 @@ bool Sys_Rmdir( const char* path )
 		return false;
 	}
 
+	// Failure is a normal result, not a fatal error: idFileSystemLocal::RemoveDir tries the folder
+	// under fs_basepath as well as fs_savepath, and the basepath copy usually does not exist.
+	// A FatalError here also ran on the savegame thread while the main thread waited in
+	// ExecuteProcessorAndWait, so deleting a save from the menu hung the game. Match posix rmdir().
 	BOOL success = RemoveDirectoryW( wPath );
-	if( success == 0 )
-	{
-		DWORD err = GetLastError();
-		common->FatalError( "RemoveDirectoryW failed (error %lu)", err );
-	}
 
 	free( wPath );
 	return success != 0;
